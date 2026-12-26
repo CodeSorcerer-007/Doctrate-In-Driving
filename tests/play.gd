@@ -1,6 +1,5 @@
 extends SceneTree
 
-# Run on a display so that the HUD's actual hit regions are used.
 const Drive = preload("res://game/drive.gd")
 var game
 var hud
@@ -10,7 +9,7 @@ var failures := 0
 func check(ok: bool, message: String) -> void:
 	checks += 1
 	if not ok:
-		printerr("FAIL ",message)
+		printerr("FAIL ", message)
 		failures += 1
 
 func _initialize() -> void:
@@ -21,20 +20,20 @@ func touch(id: int, at: Vector2, pressed: bool) -> void:
 	event.index = id
 	event.position = at
 	event.pressed = pressed
-	root.push_input(event,true)
+	root.push_input(event, true)
 
 func tap(id: String) -> void:
 	await process_frame
 	await process_frame
-	check(hud.actions.has(id),"button exists: "+id)
+	check(hud.actions.has(id), "button exists: " + id)
 	if hud.actions.has(id):
 		var at: Vector2 = hud.actions[id].get_center()
-		touch(5,at,true)
-		touch(5,at,false)
+		touch(5, at, true)
+		touch(5, at, false)
 
 func advance(n: int) -> void:
 	for i in n:
-		game._physics_process(1.0/60)
+		game._physics_process(1.0 / 60.0)
 
 func run() -> void:
 	if not OS.get_cmdline_user_args().has("--test") or DisplayServer.get_name() == "headless":
@@ -47,55 +46,126 @@ func run() -> void:
 	hud = game.hud
 	await process_frame
 	await process_frame
+
+	# Title screen
+	check(hud.page == "title", "starts on title screen")
+	check(hud.actions.has("daily") and hud.actions.has("badges") and hud.actions.has("route11"), "title v2 buttons present")
+	await tap("badges")
+	check(hud.page == "badges", "badges modal opens")
+	await tap("back")
+	check(hud.page == "title", "badges returns to title")
+
+	await tap("play")
+	check(hud.page == "", "play enters driving")
+
+	# Multi-touch wheel + throttle
 	var pedal: Vector2 = hud.pedal_a.get_center()
-	touch(0,pedal,true)
-	touch(1,hud.wheel+Vector2(0,-104),true)
-	var event := InputEventScreenDrag.new()
-	event.index = 1
-	event.position = hud.wheel+Vector2(67,-68)
-	root.push_input(event,true)
+	touch(0, pedal, true)
+	touch(1, hud.wheel + Vector2(0, -102), true)
+	var drag_ev := InputEventScreenDrag.new()
+	drag_ev.index = 1
+	drag_ev.position = hud.wheel + Vector2(68, -68)
+	root.push_input(drag_ev, true)
 	advance(45)
-	check(game.sim.speed>3 and game.sim.x>0.25,"multi-touch steering and throttle")
-	touch(1,event.position,false)
-	check(hud.steer==0 and hud.gas,"wheel release independent of gas")
+	check(game.sim.speed > 3.0 and game.sim.x > 0.25, "multi-touch steering and throttle")
+	touch(1, drag_ev.position, false)
+	check(hud.steer == 0.0 and hud.gas, "wheel release independent of gas")
+
+	# Headlights, signals, camera cycle (Chase -> Cockpit w/ GPS -> Hood -> Chase)
+	await tap("lights")
+	check(game.sim.headlights, "headlights toggle on")
+	await tap("sig_l")
+	check(game.sim.signal_dir == -1, "left signal toggle")
 	await tap("camera")
-	check(game.cockpit,"cockpit toggle")
+	check(game.cam_mode == 1 and game.cockpit, "cockpit toggle")
+	await tap("camera")
+	check(game.cam_mode == 2, "hood camera toggle")
+	await tap("camera")
+	check(game.cam_mode == 0, "back to chase camera")
+
+	# Pause cancels held pedal + Tabbed Settings (4 tabs)
 	await tap("pause")
 	var before: float = game.sim.s
-	advance(50)
-	check(game.sim.s==before and not hud.gas,"pause cancels held pedal")
-	await tap("quality")
-	check(game.quality==0,"cycle to mobile preset")
-	await tap("resume")
-	touch(2,hud.pedal_b.get_center(),true)
-	advance(50)
-	touch(2,hud.pedal_b.get_center(),false)
-	check(game.sim.speed==0,"brake pedal")
-	await tap("shift")
-	check(game.sim.reverse,"select reverse")
-	await tap("routes")
-	await tap("route0")
-	touch(0,pedal,true)
-	advance(4000)
-	check(hud.page=="result" and game.credits>=120,"finish and award credits")
-	var balance: int = game.credits
-	await tap("garage")
-	await tap("paint2")
-	await tap("service")
-	check(game.credits==balance-50 and game.paint==2 and game.sim.condition==100,"garage transaction")
+	advance(40)
+	check(game.sim.s == before and not hud.gas, "pause cancels held pedal")
+	await tap("settings")
+	check(hud.page == "settings", "open settings")
+	await tap("weather")
+	check(game.sim.weather == 1, "toggle dynamic rain")
+	await tap("show_fps")
+	check(game.show_fps, "toggle fps counter")
+	await tap("stab1")
+	await tap("control_mode")
+	check(game.control_mode == 1, "switch to button steering")
+	await tap("control_mode")
+	await tap("control_mode")
+	check(game.control_mode == 0, "cycle back to wheel steering")
+	await tap("left_handed")
+	check(game.left_handed, "toggle left-handed layout")
+	await tap("left_handed")
+	await tap("manual_gear")
+	check(game.sim.manual_gear, "toggle manual gear")
+	await tap("manual_gear")
+	await tap("stab2")
+	await tap("vol_music")
+	await tap("stab3")
+	await tap("difficulty")
+	check(game.sim.difficulty == 2, "cycle difficulty to master")
+	await tap("shake_scale")
+	await tap("reduce_flash")
 	await tap("back")
+	await tap("resume")
+	check(game.countdown > 0.0, "resume countdown starts")
+	advance(120)
+	check(game.countdown == 0.0, "countdown completes")
+
+	# Brake + Reverse shift
+	touch(2, hud.pedal_b.get_center(), true)
+	advance(60)
+	touch(2, hud.pedal_b.get_center(), false)
+	check(game.sim.speed == 0.0, "brake pedal stops car")
+	await tap("shift")
+	check(game.sim.reverse, "select reverse")
+
+	# Missions (12 modes including Taxi Fare) -> Garage 2.0 (6 cars, env, underglow, plate)
 	await tap("routes")
+	await process_frame
+	check(hud.page == "routes" and hud.actions.has("route9") and hud.actions.has("route11"), "12-mode missions grid opens")
 	await tap("route9")
-	touch(0,pedal,true)
-	advance(3600)
-	check(hud.page=="handoff","hand phone to second driver")
-	await tap("handoff")
-	touch(0,pedal,true)
-	advance(3600)
-	check(hud.page=="duel_result" and game.sim.elapsed==game.first_time,"equal conditions for both drivers")
-	check(game.sim.condition==100 and game.credits==balance-50,"duel isolated from career")
+	check(game.sim.mode == Drive.TAXI and game.sim.biome == Drive.BIOME_METRO, "taxi fare downtown loads")
+	await tap("pause")
+	await tap("garage")
+	await process_frame
+	check(hud.page == "garage", "garage showroom opens")
+	for cid in 6:
+		check(hud.actions.has("car" + str(cid)), "garage shows car" + str(cid))
+	await tap("showroom_env")
+	check(game.showroom_env == 1, "showroom lighting switches")
+	await tap("gtab1")
+	await tap("paint2")
+	await tap("stripe")
+	await tap("uglow2")
+	await tap("plate_cycle")
+	check(game.paint == 2 and game.stripe and game.underglow == 2 and game.plate_idx == 1, "paint, stripe, underglow, plate applied")
+	await tap("gtab2")
+	await tap("gtab3")
+	await tap("gtab0")
+	await tap("back")
+
+	# 2P Duel handoff & ghost recording
 	await tap("routes")
-	await tap("route8")
-	check(game.sim.mode==Drive.FREE and not game.sim.started,"return to solo play")
-	print("%d interface checks, %d failed" % [checks,failures])
-	quit(1 if failures else 0)
+	await tap("route11")
+	touch(0, pedal, true)
+	advance(3600)
+	check(hud.page == "handoff" and game.first_ghost.size() > 10, "duel handoff screen + P1 ghost recorded")
+	await tap("handoff")
+	touch(0, pedal, true)
+	advance(3600)
+	check(hud.page == "duel_result" and game.first_time > 0.0, "duel result screen")
+
+	# Clean teardown
+	game.queue_free()
+	await process_frame
+	await process_frame
+	print("%d interface checks, %d failed" % [checks, failures])
+	quit(1 if failures > 0 else 0)

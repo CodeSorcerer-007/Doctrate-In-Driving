@@ -1,1 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192"><rect width="192" height="192" rx="38" fill="#101922"/><path fill="#c4ff43" d="M56 46h62q61 0 39 55-17 45-63 45H24l17-49h34l-8 23h31q20 0 28-22 10-25-15-25H47z"/><path fill="white" d="M26 81h74l-3 8H23z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1526"/>
+      <stop offset="55%" stop-color="#172c48"/>
+      <stop offset="100%" stop-color="#f28b50"/>
+    </linearGradient>
+    <linearGradient id="road" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#222a36"/>
+      <stop offset="100%" stop-color="#0b1019"/>
+    </linearGradient>
+    <linearGradient id="lime" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d8ff66"/>
+      <stop offset="100%" stop-color="#9fe627"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="214" r="96" fill="#ffd28a" opacity="0.28"/>
+  <circle cx="256" cy="214" r="62" fill="#ffe6b0" opacity="0.85"/>
+  <polygon points="186,258 326,258 468,512 44,512" fill="url(#road)"/>
+  <line x1="256" y1="274" x2="256" y2="338" stroke="#fff4d6" stroke-width="10" stroke-linecap="round"/>
+  <line x1="256" y1="368" x2="256" y2="458" stroke="#fff4d6" stroke-width="14" stroke-linecap="round"/>
+  <path d="M126 392 L162 292 Q178 264 218 264 L294 264 Q334 264 350 292 L386 392 Q390 412 368 418 L144 418 Q122 412 126 392 Z" fill="#0984f8" stroke="#0c1119" stroke-width="12"/>
+  <path d="M180 288 Q192 276 218 276 L294 276 Q320 276 332 288 L346 332 L166 332 Z" fill="#102138"/>
+  <rect x="148" y="348" width="66" height="18" rx="9" fill="#ff3b28"/>
+  <rect x="298" y="348" width="66" height="18" rx="9" fill="#ff3b28"/>
+  <path d="M226 350 L256 376 L286 350" fill="none" stroke="url(#lime)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="108" y="88" width="296" height="62" rx="16" fill="#0c1119" opacity="0.82" stroke="#c2ff49" stroke-width="4"/>
+  <text x="256" y="131" font-family="Arial Black, sans-serif" font-style="italic" font-size="38" fill="#ffffff" text-anchor="middle" letter-spacing="3">DOCTRATE</text>
+</svg>

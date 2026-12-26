@@ -2,213 +2,631 @@ extends Node3D
 
 const Geo = preload("res://game/geo.gd")
 const Drive = preload("res://game/drive.gd")
-const TILE := 64
-const ASPHALT := Color(0.185,0.201,0.231,0.0)
+const Vehicle = preload("res://game/vehicle.gd")
+const RoadShader = preload("res://game/road.gdshader")
+const HorizonShader = preload("res://game/horizon.gdshader")
+const WaterShader = preload("res://game/water.gdshader")
+const DecalShader = preload("res://game/decal.gdshader")
+
+const TILE := 64.0
+const ASPHALT := Color(0.165, 0.180, 0.212, 0.08)
+const CONCRETE := Color(0.76, 0.71, 0.65, 0.32)
+const LINE_COL := Color(0.98, 0.96, 0.88, 0.36)
+const YELLOW_LINE := Color(1.0, 0.74, 0.26, 0.36)
+const GLASS_A := Color(0.28, 0.45, 0.56, 0.58)
+const GLASS_B := Color(0.34, 0.30, 0.44, 0.58)
+const GLASS_C := Color(0.22, 0.36, 0.48, 0.58)
+const EMISSIVE := 0.82
+const SOLID := 0.96
+
 var surface := ShaderMaterial.new()
+var distant_mat := ShaderMaterial.new()
+var sky_mat := ShaderMaterial.new()
+var water_mat := ShaderMaterial.new()
+var shadow_mat := ShaderMaterial.new()
+
+var env_node := WorldEnvironment.new()
 var skyline := Node3D.new()
-var sections := []
+var ocean_node := MeshInstance3D.new()
+var sailboats_root := Node3D.new()
+var sections_root := Node3D.new()
+var intersections_root := Node3D.new()
+var arches_root := Node3D.new()
 var bay := Node3D.new()
-var rng := RandomNumberGenerator.new()
+
+var sections := []
+var intersection_lights := []
+var sailboats := []
 var marker: Label3D
+var marker_base_pos := Vector3.ZERO
+var rng := RandomNumberGenerator.new()
+var current_biome := -1
+var grain_tex: ImageTexture
+var palm_shadow_tex: ImageTexture
+
+func _make_textures() -> void:
+	rng.seed = 404
+	var img := Image.create_empty(256, 256, false, Image.FORMAT_R8)
+	var bytes := PackedByteArray()
+	bytes.resize(65536)
+	for i in 65536:
+		bytes[i] = rng.randi() % 256
+	img.set_data(256, 256, false, Image.FORMAT_R8, bytes)
+	img.generate_mipmaps()
+	grain_tex = ImageTexture.create_from_image(img)
+
+	var sz := 96
+	var simg := Image.create_empty(sz, sz, false, Image.FORMAT_RGBA8)
+	var c := float(sz - 1) * 0.5
+	for y in sz:
+		for x in sz:
+			var dx := (float(x) - c) / c
+			var dy := (float(y) - c) / c
+			var d := sqrt(dx * dx + dy * dy)
+			var ang := atan2(dy, dx)
+			var frond := 0.55 + 0.45 * pow(maxf(0.0, cos(ang * 7.0)), 1.6)
+			var mask := clampf(1.0 - d / frond, 0.0, 1.0)
+			simg.set_pixel(x, y, Color(0.04, 0.05, 0.09, smoothstep(0.0, 0.55, mask) * 0.28))
+	palm_shadow_tex = ImageTexture.create_from_image(simg)
 
 func create() -> void:
-	rng.seed = 134
-	var env := WorldEnvironment.new()
-	env.environment = Environment.new()
-	env.environment.background_mode = Environment.BG_SKY
-	env.environment.sky = Sky.new()
-	var sky_material := ShaderMaterial.new()
-	sky_material.shader = preload("res://game/horizon.gdshader")
-	env.environment.sky.sky_material = sky_material
-	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
-	add_child(env)
-	surface.shader = preload("res://game/road.gdshader")
-	var img := Image.create_empty(256,256,false,Image.FORMAT_R8)
-	var bytes := PackedByteArray()
-	for i in 65536:
-		bytes.append(rng.randi() % 256)
-	img.set_data(256,256,false,Image.FORMAT_R8,bytes)
-	img.generate_mipmaps()
-	surface.set_shader_parameter("grain",ImageTexture.create_from_image(img))
+	_make_textures()
+
+	env_node.environment = Environment.new()
+	env_node.environment.background_mode = Environment.BG_SKY
+	env_node.environment.sky = Sky.new()
+	sky_mat.shader = HorizonShader
+	env_node.environment.sky.sky_material = sky_mat
+	env_node.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env_node.environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	add_child(env_node)
+
+	surface.shader = RoadShader
+	surface.set_shader_parameter("grain", grain_tex)
+	distant_mat.shader = RoadShader
+	distant_mat.set_shader_parameter("grain", grain_tex)
+	distant_mat.set_shader_parameter("curve", false)
+
+	water_mat.shader = WaterShader
+	var wm := PlaneMesh.new()
+	wm.size = Vector2(280.0, 620.0)
+	wm.subdivide_width = 18
+	wm.subdivide_depth = 38
+	ocean_node.mesh = wm
+	ocean_node.material_override = water_mat
+	ocean_node.position = Vector3(-156.0, -1.05, -240.0)
+	ocean_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ocean_node)
+
+	shadow_mat.shader = DecalShader
+	shadow_mat.set_shader_parameter("tex", palm_shadow_tex)
+	shadow_mat.set_shader_parameter("tint", Color(1.0, 1.0, 1.0, 1.0))
+
 	add_child(skyline)
-	backdrop()
+	add_child(sailboats_root)
+	add_child(sections_root)
+	add_child(intersections_root)
+	add_child(arches_root)
+	add_child(bay)
+
+	build_biome(Drive.BIOME_COAST, true)
+
+func build_biome(biome_id: int, force := false) -> void:
+	if biome_id == current_biome and not force:
+		return
+	current_biome = biome_id
+	var cfg: Dictionary = Drive.BIOMES[clampi(biome_id, 0, Drive.BIOMES.size() - 1)]
+
+	sky_mat.set_shader_parameter("biome", biome_id)
+	for m in [surface, distant_mat]:
+		m.set_shader_parameter("fog_color", cfg.fog_color)
+		m.set_shader_parameter("sun_dir", cfg.sun_dir)
+		m.set_shader_parameter("sun_tint", cfg.sun_tint)
+		m.set_shader_parameter("ambient_tint", cfg.ambient_tint)
+		m.set_shader_parameter("fog_density", float(cfg.fog_density))
+		m.set_shader_parameter("wetness", float(cfg.wetness))
+		m.set_shader_parameter("night_amt", float(cfg.night_amt))
+		m.set_shader_parameter("curve_amp", float(cfg.curve_amp))
+		m.set_shader_parameter("curve_amp2", float(cfg.curve_amp2))
+	surface.set_shader_parameter("curve", true)
+	distant_mat.set_shader_parameter("curve", false)
+
+	water_mat.set_shader_parameter("curve_amp", float(cfg.curve_amp))
+	water_mat.set_shader_parameter("curve_amp2", float(cfg.curve_amp2))
+	water_mat.set_shader_parameter("fog_color", cfg.fog_color)
+	water_mat.set_shader_parameter("sun_tint", cfg.sun_tint)
+	water_mat.set_shader_parameter("night_amt", float(cfg.night_amt))
+	ocean_node.visible = bool(cfg.water)
+
+	for root in [skyline, sailboats_root, sections_root, intersections_root]:
+		for c in root.get_children():
+			c.queue_free()
+	sections.clear()
+	intersection_lights.clear()
+	sailboats.clear()
+
+	rng.seed = 134 + biome_id * 97
+	_build_backdrop(biome_id)
+
+	if biome_id == Drive.BIOME_COAST:
+		_build_sailboats()
+
 	var tiles := []
 	for i in 5:
-		tiles.append(section(i))
-	for i in range(-4,25):
-		var tile := Geo.instance(self,tiles[posmod(i,5)],Vector3(0,0,-i*TILE))
-		tile.extra_cull_margin = 20
-		sections.append(tile)
-	add_child(bay)
-	var lines := Geo.new()
-	var lime := Color("befd48")
-	strip(lines,6.22,-4,4,3.25,Color("548347"),0.025)
-	for side in [-1,1]:
-		strip(lines,6.22+side*1.55,-4,4,0.14,lime,0.03)
-		strip(lines,6.22,side*3.8,side*3.8+0.18,3.2,lime,0.03)
-	Geo.instance(bay,lines.mesh(surface),Vector3(0,0,-135)).extra_cull_margin = 20
-	marker = Label3D.new()
-	marker.position = Vector3(Drive.bend(135)+6.22,2.55,-135)
-	marker.text = "P"
-	marker.font = preload("res://assets/BarlowCondensed-ExtraBoldItalic.ttf")
-	marker.font_size = 100
-	marker.outline_size = 28
-	marker.modulate = lime
-	marker.pixel_size = 0.023
-	marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	bay.add_child(marker)
+		tiles.append(_build_section(i, biome_id))
 
-func update_road(d: float, parking: bool, far: float) -> void:
-	skyline.position.z = -d
-	for section_node in sections:
-		var offset: float = -section_node.position.z - d
-		section_node.visible = offset > -TILE-130 and offset < far
-	bay.visible = parking
-	marker.visible = d < 127
-	marker.text = "P  %d m" % int(135-d)
-	marker.pixel_size = maxf(0.018, 0.00063*(135-d))
+	for i in range(-4, 26):
+		var holder := Node3D.new()
+		holder.position = Vector3(0, 0, -float(i) * TILE)
+		sections_root.add_child(holder)
+		var inst := Geo.instance(holder, tiles[posmod(i, 5)])
+		inst.extra_cull_margin = 24.0
+		if biome_id == Drive.BIOME_COAST:
+			for k in 2:
+				var psm := PlaneMesh.new()
+				psm.size = Vector2(11.0, 12.5)
+				var ps := MeshInstance3D.new()
+				ps.mesh = psm
+				ps.material_override = shadow_mat
+				ps.position = Vector3(Drive.bend_for(float(i) * TILE + k * 24.0, biome_id) - 1.5, 0.02, -float(k * 24.0 + 10.0))
+				ps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				holder.add_child(ps)
+		sections.append(holder)
 
-func strip(g: Geo, x: float, a: float, b: float, w: float, col: Color, y := 0.013) -> void:
-	g.face(Vector3(x-w/2,y,a), Vector3(x+w/2,y,a), Vector3(x+w/2,y,b), Vector3(x-w/2,y,b),col)
+	if biome_id == Drive.BIOME_METRO:
+		_build_intersections()
 
-func section(id: int) -> ArrayMesh:
+func _build_sailboats() -> void:
+	for i in 5:
+		var bg := Geo.new()
+		bg.box(Vector3(0, 0.4, 0), Vector3(1.8, 0.9, 5.4), Color(0.95, 0.94, 0.90, SOLID), false)
+		bg.pole(Vector3(0, 0.8, 0), Vector3(0, 7.6, 0), 0.11, Color(0.45, 0.44, 0.42, SOLID), 0.06, 6)
+		bg.face(Vector3(0, 1.3, 0.1), Vector3(0, 7.4, 0.1), Vector3(0, 1.3, 2.8), Vector3(0, 1.3, 2.8), Color(0.99, 0.97, 0.92, EMISSIVE))
+		var bnode := Geo.instance(sailboats_root, bg.mesh(distant_mat))
+		bnode.position = Vector3(rng.randf_range(-135.0, -42.0), -0.8, -rng.randf_range(40.0, 290.0))
+		bnode.rotation.y = rng.randf_range(-0.3, 0.3)
+		sailboats.append({"node": bnode, "phase": randf() * TAU, "base_z": bnode.position.z})
+
+func setup_route_markers(mode: int, goal: float, biome_id: int, park_tx := 6.08) -> void:
+	for c in bay.get_children():
+		c.queue_free()
+	for c in arches_root.get_children():
+		c.queue_free()
+	marker = null
+
+	if mode == Drive.PARK:
+		bay.visible = true
+		var lime := Color("c2ff49")
+		var g := Geo.new()
+		_strip(g, park_tx, -4.4, 4.4, 3.25, Color(0.28, 0.56, 0.25, 0.34), 0.03)
+		for side in [-1, 1]:
+			_strip(g, park_tx + side * 1.56, -4.4, 4.4, 0.16, Color(lime.r, lime.g, lime.b, EMISSIVE), 0.04)
+			_strip(g, park_tx, side * 4.2, side * 4.2 + 0.20, 3.25, Color(lime.r, lime.g, lime.b, EMISSIVE), 0.04)
+		for k in 3:
+			var cz := 7.0 + k * 5.0
+			_strip(g, park_tx - 1.2 + k * -0.5, cz, cz + 1.6, 0.22, Color(lime.r, lime.g, lime.b, EMISSIVE), 0.035)
+		var bx := Drive.bend_for(goal, biome_id)
+		Geo.instance(bay, g.mesh(surface), Vector3(0, 0, -goal)).extra_cull_margin = 20.0
+		marker = Label3D.new()
+		marker_base_pos = Vector3(bx + 2.0, 3.5, -goal)
+		marker.position = marker_base_pos
+		marker.text = "P  %d m" % int(goal)
+		marker.font = preload("res://assets/BarlowCondensed-ExtraBoldItalic.ttf")
+		marker.font_size = 96
+		marker.outline_size = 24
+		marker.modulate = lime
+		marker.pixel_size = 0.022
+		marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		marker.no_depth_test = true
+		bay.add_child(marker)
+	else:
+		bay.visible = false
+
+	# Finish & Checkpoint gantries + Canyon sandstone arch!
+	if goal > 0.0 and mode != Drive.PARK:
+		_add_arch(goal, "FINISH", Color("c2ff49"), biome_id)
+		for k in [1, 2]:
+			_add_arch(goal * float(k) / 3.0, "CHECKPOINT", Color("38bdf8"), biome_id)
+
+	# Speed camera sign gantry on Speed Rush & Free Drive
+	if mode in [Drive.SPEED, Drive.FREE, Drive.HIGHWAY]:
+		for cs in [280.0, 680.0, 1020.0]:
+			_add_speed_cam_arch(cs, biome_id)
+
+func _add_speed_cam_arch(s_pos: float, biome_id: int) -> void:
 	var g := Geo.new()
+	g.box(Vector3(8.5, 3.6, 0), Vector3(0.32, 7.2, 0.32), Color(0.28, 0.32, 0.38, SOLID), false)
+	g.box(Vector3(6.8, 6.8, 0), Vector3(3.6, 0.28, 0.28), Color(0.28, 0.32, 0.38, SOLID), false)
+	g.box(Vector3(5.8, 6.3, 0.2), Vector3(0.75, 0.65, 0.45), Color(0.95, 0.85, 0.16, SOLID), false)
+	g.box(Vector3(5.8, 6.3, 0.44), Vector3(0.34, 0.34, 0.05), Color(1.0, 0.96, 0.85, EMISSIVE), false)
+	var node := Geo.instance(arches_root, g.mesh(surface), Vector3(0, 0, -s_pos))
+	node.extra_cull_margin = 16.0
+	var lbl := Label3D.new()
+	lbl.text = "CAM"
+	lbl.font = preload("res://assets/BarlowCondensed-ExtraBoldItalic.ttf")
+	lbl.font_size = 54
+	lbl.modulate = Color("fbbf24")
+	lbl.outline_size = 10
+	lbl.pixel_size = 0.012
+	lbl.position = Vector3(Drive.bend_for(s_pos, biome_id) + 5.8, 7.1, -s_pos + 0.3)
+	arches_root.add_child(lbl)
+
+func _add_arch(s_pos: float, text_str: String, accent_col: Color, biome_id: int) -> void:
+	var g := Geo.new()
+	var steel := Color(0.24, 0.28, 0.34, SOLID)
+	var glow := Color(accent_col.r, accent_col.g, accent_col.b, EMISSIVE)
+	for side in [-1, 1]:
+		g.box(Vector3(side * 8.4, 4.1, 0), Vector3(0.45, 8.2, 0.45), steel, false)
+		g.box(Vector3(side * 8.12, 4.1, 0), Vector3(0.10, 7.6, 0.14), glow, false)
+	g.box(Vector3(0, 7.9, 0), Vector3(17.2, 1.35, 0.55), Color(0.08, 0.11, 0.17, SOLID), false)
+	g.box(Vector3(0, 7.22, 0), Vector3(17.2, 0.14, 0.60), glow, false)
+	g.box(Vector3(0, 8.58, 0), Vector3(17.2, 0.14, 0.60), glow, false)
+	for j in 14:
+		var cx := -6.5 + float(j) * 1.0
+		_strip(g, cx, -0.5, 0.5, 1.0, Color(0.95, 0.96, 0.97, 0.36) if j % 2 == 0 else Color(0.08, 0.10, 0.14, 0.36), 0.025)
+	var node := Geo.instance(arches_root, g.mesh(surface), Vector3(0, 0, -s_pos))
+	node.extra_cull_margin = 20.0
+	var lbl := Label3D.new()
+	lbl.text = text_str
+	lbl.font = preload("res://assets/BarlowCondensed-ExtraBoldItalic.ttf")
+	lbl.font_size = 78
+	lbl.modulate = accent_col
+	lbl.outline_size = 14
+	lbl.pixel_size = 0.015
+	lbl.position = Vector3(Drive.bend_for(s_pos, biome_id), 7.9, -s_pos + 0.34)
+	arches_root.add_child(lbl)
+
+func _build_intersections() -> void:
+	for idx in 6:
+		var s_pos := Drive.FIRST_INTERSECTION + float(idx) * Drive.INTERSECTION_STEP
+		var g := Geo.new()
+		_strip(g, 0.0, 9.0, -9.0, 76.0, ASPHALT, 0.008)
+		for z_bar in [9.4, -9.4]:
+			_strip(g, 0.0, z_bar - 0.3, z_bar + 0.3, 14.5, LINE_COL, 0.022)
+		for side in [-1, 1]:
+			var cz := float(side) * 6.8
+			for k in 9:
+				_strip(g, -6.4 + float(k) * 1.6, cz - 1.35, cz + 1.35, 0.72, LINE_COL, 0.022)
+		var steel := Color(0.22, 0.25, 0.30, SOLID)
+		g.box(Vector3(8.6, 3.8, -6.2), Vector3(0.38, 7.6, 0.38), steel, false)
+		g.box(Vector3(-8.6, 3.8, -6.2), Vector3(0.38, 7.6, 0.38), steel, false)
+		g.box(Vector3(0.0, 7.1, -6.2), Vector3(17.4, 0.32, 0.32), steel, false)
+		var holder := Node3D.new()
+		holder.position = Vector3(0, 0, -s_pos)
+		intersections_root.add_child(holder)
+		Geo.instance(holder, g.mesh(surface)).extra_cull_margin = 20.0
+
+		var bulbs := []
+		var glows := []
+		for lx in [-3.8, 0.0, 3.8]:
+			var box_g := Geo.new()
+			box_g.box(Vector3(lx, 6.45, -6.05), Vector3(0.58, 1.54, 0.44), Color(0.08, 0.09, 0.12, SOLID), false)
+			Geo.instance(holder, box_g.mesh(surface))
+		for c_idx in 3:
+			var m := StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(0.18, 0.18, 0.18)
+			var sph := SphereMesh.new()
+			sph.radius = 0.21
+			sph.height = 0.42
+			sph.radial_segments = 10
+			sph.rings = 6
+			var node := MeshInstance3D.new()
+			node.mesh = sph
+			node.material_override = m
+			node.position = Vector3(0.0, 6.92 - float(c_idx) * 0.46, -5.78)
+			holder.add_child(node)
+			bulbs.append(m)
+
+			var gm := StandardMaterial3D.new()
+			gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			gm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			gm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			gm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			gm.albedo_texture = Vehicle.get_glow_tex()
+			gm.albedo_color = Color(0, 0, 0, 0)
+			var qm := QuadMesh.new()
+			qm.size = Vector2(1.4, 1.4)
+			var gn := MeshInstance3D.new()
+			gn.mesh = qm
+			gn.material_override = gm
+			gn.position = Vector3(0.0, 6.92 - float(c_idx) * 0.46, -5.65)
+			holder.add_child(gn)
+			glows.append(gm)
+		intersection_lights.append({"idx": idx, "s": s_pos, "bulbs": bulbs, "glows": glows})
+
+func update_road(d: float, player_x: float, lights_on: bool, underglow_col: Color, underglow_on: bool, rain_amt: float, parking: bool, park_goal: float, far: float, t_sec: float, elapsed: float, police_z: float, police_beacon: float) -> void:
+	skyline.position.z = -d
+	ocean_node.position.z = -d - 220.0
+	sailboats_root.position.z = -d
+	sky_mat.set_shader_parameter("rain_amt", rain_amt)
+
+	surface.set_shader_parameter("player_z", -d)
+	surface.set_shader_parameter("player_x", player_x + Drive.bend_for(d, current_biome))
+	surface.set_shader_parameter("headlights_on", 1.0 if lights_on else 0.0)
+	surface.set_shader_parameter("underglow_col", underglow_col)
+	surface.set_shader_parameter("underglow_on", 1.0 if underglow_on else 0.0)
+	surface.set_shader_parameter("rain_amt", rain_amt)
+	surface.set_shader_parameter("police_z", police_z)
+	surface.set_shader_parameter("police_beacon", police_beacon)
+	surface.set_shader_parameter("time_sec", t_sec)
+	water_mat.set_shader_parameter("time_sec", t_sec)
+
+	for sb in sailboats:
+		sb.node.position.y = -0.82 + sin(t_sec * 1.4 + float(sb.phase)) * 0.14
+		sb.node.rotation.z = sin(t_sec * 1.1 + float(sb.phase)) * 0.05
+
+	for holder in sections:
+		var offset: float = -holder.position.z - d
+		holder.visible = offset > -TILE - 135.0 and offset < far
+
+	for il in intersection_lights:
+		var st_ph := fmod(maxf(0.0, elapsed + float(il.idx) * 4.5), Drive.LIGHT_CYCLE)
+		var st := 0 if st_ph < 9.0 else (1 if st_ph < 11.5 else 2)
+		var bs: Array = il.bulbs
+		var gs: Array = il.glows
+		bs[0].albedo_color = Color(1.0, 0.14, 0.12) if st == 2 else Color(0.20, 0.05, 0.05)
+		bs[1].albedo_color = Color(1.0, 0.78, 0.12) if st == 1 else Color(0.20, 0.16, 0.04)
+		bs[2].albedo_color = Color(0.18, 1.0, 0.42) if st == 0 else Color(0.05, 0.18, 0.08)
+		gs[0].albedo_color = Color(1.0, 0.14, 0.12, 0.75 if st == 2 else 0.0)
+		gs[1].albedo_color = Color(1.0, 0.78, 0.12, 0.70 if st == 1 else 0.0)
+		gs[2].albedo_color = Color(0.18, 1.0, 0.42, 0.65 if st == 0 else 0.0)
+
+	bay.visible = parking
+	if parking and marker != null:
+		var rem := park_goal - d
+		marker.visible = d < park_goal + 14.0
+		marker.text = "P  %+.0f m" % rem if rem < 0.0 else "P  %d m" % int(rem)
+		marker.pixel_size = clampf(0.015 + absf(rem) * 0.00045, 0.016, 0.045)
+
+func _strip(g: Geo, x: float, a: float, b: float, w: float, col: Color, y := 0.013) -> void:
+	g.face(Vector3(x - w * 0.5, y, a), Vector3(x + w * 0.5, y, a), Vector3(x + w * 0.5, y, b), Vector3(x - w * 0.5, y, b), col)
+
+func _build_section(id: int, biome_id: int) -> ArrayMesh:
+	var g := Geo.new()
+	var is_night := biome_id == Drive.BIOME_NIGHT
+	var is_canyon := biome_id == Drive.BIOME_CANYON
+	var is_coast := biome_id == Drive.BIOME_COAST
+	var road_tint := Color(0.13, 0.145, 0.178, 0.08) if is_night else (Color(0.21, 0.185, 0.175, 0.08) if is_canyon else ASPHALT)
+	var walk_col := Color(0.76, 0.52, 0.36, 0.32) if is_canyon else (Color(0.26, 0.28, 0.34, 0.32) if is_night else CONCRETE)
+
 	for i in 16:
-		var z := -float(i)*4
-		strip(g,0,z,z-4,15.9,ASPHALT,0)
-		strip(g,12.7,z,z-4,9.6,Color("c1aea0"),-0.01)
-		strip(g,-9.4,z,z-4,3.0,Color("b19f8d"),-0.02)
-		strip(g,0,z,z-0.024,15.9,Color("403f41"),0.002)
-		strip(g,-5.85,z,z-4,0.14,Color("ffbb46"))
-		strip(g,-6.09,z,z-4,0.08,Color("ffbb46"))
-		strip(g,5.83,z,z-4,0.14,Color("e8ded0"))
-		for side in [-1,1]:
-			var sx: float = side * 7.95
-			if i%2 == 0:
-				strip(g,side*1.9,z-0.5,z-3.75,0.145,Color("fff8e4"))
-				g.box(Vector3(side*1.9,0.018,z-4.1),Vector3(0.13,0.026,0.12),Color("fff5ba"))
-			g.box(Vector3(sx,0.10,z-2),Vector3(0.24,0.22,4),Color("dacfc3"))
-		g.box(Vector3(-10.3,0.19,z-2),Vector3(0.48,0.55,4.0),Color("baa9a1"))
-		g.box(Vector3(-10.3,0.76,z),Vector3(0.11,0.66,0.11),Color("333944"))
-		for h in [0.66,1.03]:
-			g.box(Vector3(-10.3,h,z-2),Vector3(0.1,0.075,4),Color("515560"))
-		g.box(Vector3(12,0.43,z-2),Vector3(1.45,0.90,4),Color("3b5946"))
+		var z := -float(i) * 4.0
+		_strip(g, 0, z, z - 4.0, 15.9, road_tint, 0.0)
+		_strip(g, 13.0, z, z - 4.0, 10.2, walk_col, -0.01)
+		_strip(g, -9.8, z, z - 4.0, 3.8, walk_col, -0.02)
+		if is_coast:
+			# Golden sandy beach strip below seawall!
+			_strip(g, -18.5, z, z - 4.0, 16.0, Color(0.92, 0.78, 0.56, 0.32), -0.92)
+		if is_canyon:
+			_strip(g, -22.0, z, z - 4.0, 22.0, Color(0.68, 0.42, 0.28, SOLID), -0.08)
+			_strip(g, 26.0, z, z - 4.0, 24.0, Color(0.62, 0.38, 0.26, SOLID), -0.08)
+		_strip(g, 0, z, z - 0.03, 15.9, Color(0.22, 0.22, 0.24, 0.14), 0.002)
+		_strip(g, -5.85, z, z - 4.0, 0.16, YELLOW_LINE, 0.014)
+		_strip(g, -6.12, z, z - 4.0, 0.09, YELLOW_LINE, 0.014)
+		_strip(g, 5.83, z, z - 4.0, 0.16, LINE_COL, 0.014)
+		for side in [-1, 1]:
+			var sx: float = side * 7.98
+			if i % 2 == 0:
+				_strip(g, side * 1.9, z - 0.5, z - 3.65, 0.15, LINE_COL, 0.015)
+				var stud_col := Color(1.0, 0.96, 0.65, EMISSIVE) if is_night else LINE_COL
+				g.box(Vector3(side * 1.9, 0.022, z - 4.0), Vector3(0.14, 0.028, 0.14), stud_col, false)
+			g.box(Vector3(sx, 0.11, z - 2.0), Vector3(0.28, 0.24, 4.0), walk_col, false)
+		g.box(Vector3(-8.45, 0.28, z - 2.0), Vector3(0.42, 0.56, 4.0), Color(0.62, 0.58, 0.55, 0.32) if not is_night else Color(0.22, 0.25, 0.32, 0.32), false)
+		g.box(Vector3(-8.45, 0.78, z), Vector3(0.12, 0.68, 0.12), Color(0.22, 0.25, 0.30, SOLID), false)
+		g.box(Vector3(-8.45, 0.94, z - 2.0), Vector3(0.11, 0.09, 4.0), Color(0.32, 0.35, 0.42, SOLID), false)
 		if i % 4 == 0:
-			palm(g, -9.0, z-1.8, rng.randf_range(6.4,10.4))
-			palm(g, 10.4, z-7, rng.randf_range(7.4,11.1))
-		if i % 8 == 1:
-			lamp(g,8.45,z)
-		if i % 4 == 0:
-			building(g,Vector3(23,0,z-8.3),15.0, rng.randf_range(14,54),14.6,i+id)
+			var ref_col := Color(1.0, 0.68, 0.18, EMISSIVE) if is_night else Color(1.0, 0.58, 0.15, SOLID)
+			g.box(Vector3(-8.36, 0.94, z - 1.2), Vector3(0.05, 0.12, 0.38), ref_col, false)
+
+		if is_coast:
+			g.box(Vector3(11.8, 0.42, z - 2.0), Vector3(1.4, 0.86, 4.0), Color(0.21, 0.38, 0.25, SOLID), false)
+			if i % 4 == 0:
+				_palm(g, -9.2, z - 1.8, rng.randf_range(6.8, 10.6))
+				_palm(g, 10.6, z - 5.2, rng.randf_range(7.2, 11.2))
+			if i == 8 and (id % 2 == 0):
+				_beach_umbrella(g, -14.5, z)
+			if i % 8 == 1:
+				_lamp(g, 8.5, z, false)
+			if i % 4 == 0:
+				_building(g, Vector3(23.5, 0, z - 8.2), 14.5, rng.randf_range(16.0, 56.0), 14.0, i + id, biome_id)
+		elif biome_id == Drive.BIOME_METRO:
+			if i % 8 == 2:
+				_lamp(g, 8.45, z, false)
+				_lamp(g, -8.7, z, false, -1.0)
+			if i == 6 and (id % 2 == 1):
+				_bus_stop(g, 10.2, z)
+			if i % 4 == 0:
+				_building(g, Vector3(21.5, 0, z - 6.0), 14.0, rng.randf_range(22.0, 68.0), 13.5, i + id, biome_id)
+				_building(g, Vector3(-20.0, 0, z - 6.0), 14.0, rng.randf_range(18.0, 58.0), 13.5, i + id + 2, biome_id)
+		elif is_night:
+			if i % 4 == 0:
+				_lamp(g, 8.55, z, true)
+				_lamp(g, -8.65, z, true, -1.0)
+			if i % 4 == 0:
+				_building(g, Vector3(23.0, 0, z - 7.5), 14.0, rng.randf_range(26.0, 72.0), 14.0, i + id, biome_id)
+				_building(g, Vector3(-24.0, 0, z - 7.5), 14.0, rng.randf_range(22.0, 64.0), 14.0, i + id + 3, biome_id)
+		elif is_canyon:
+			if i % 4 == 0:
+				_canyon_mesa(g, -20.5 - rng.randf_range(0.0, 7.0), z - 4.0, rng.randf_range(12.0, 27.0), i + id)
+				_canyon_mesa(g, 21.0 + rng.randf_range(0.0, 7.0), z - 4.0, rng.randf_range(13.0, 29.0), i + id + 5)
+			if i % 3 == 0:
+				_pine(g, -11.4, z - 2.0, rng.randf_range(3.8, 6.2))
+				_pine(g, 11.4, z - 6.0, rng.randf_range(4.2, 7.0))
+			if i % 8 == 1:
+				_lamp(g, 8.45, z, false)
+
 	if id == 1 or id == 3:
-		gantry(g)
+		if is_night:
+			_neon_arch(g, id)
+		elif is_canyon:
+			_canyon_arch(g)
+		elif biome_id != Drive.BIOME_METRO:
+			_gantry(g)
 	return g.mesh(surface)
 
-func lamp(g: Geo, x: float, z: float) -> void:
-	var p := Vector3(x,0,z)
-	var metal := Color("41404a")
-	g.pole(p,p+Vector3.UP*7.3,0.11,metal,0.055)
-	g.pole(p+Vector3.UP*7.3,p+Vector3(-1.25,8,0),0.058,metal)
-	g.pole(p+Vector3(-1.25,8,0),p+Vector3(-3.6,8,0),0.052,metal)
-	g.box(p+Vector3(-3.6,7.97,0),Vector3(1.25,0.13,0.35),metal)
-	g.box(p+Vector3(-3.6,7.9,0),Vector3(1.11,0.04,0.28),Color("fff2c8"))
-	g.box(p+Vector3(-0.52,4.65,0),Vector3(0.94,2.55,0.07),Color("147b84"))
-	for i in 3:
-		g.box(p+Vector3(-0.56,4.05+i*0.37,0.05),Vector3(0.65,0.15,0.05),Color("c5ff59"))
+func _beach_umbrella(g: Geo, x: float, z: float) -> void:
+	g.pole(Vector3(x, -0.92, z), Vector3(x, 1.55, z), 0.08, Color(0.85, 0.80, 0.72, SOLID), 0.07, 6)
+	g.pole(Vector3(x, 1.35, z), Vector3(x, 1.95, z), 1.65, Color(0.95, 0.34, 0.24, SOLID), 0.12, 8, false)
 
-func palm(g: Geo, x: float, z: float, h: float) -> void:
-	var p := Vector3(x,0,z)
-	var crown := p+Vector3(rng.randf_range(-1.4,1.4),h,0)
-	var mid := p.lerp(crown,0.54)+Vector3(0.25,0,0.21)
-	g.pole(p,mid,0.24,Color("594339"),0.16)
-	g.pole(mid,crown,0.16,Color("745442"),0.125)
-	for i in 16:
-		var a := i*2.4
-		var dir := Vector3(cos(a),0,sin(a))
-		var side := Vector3(-dir.z,0,dir.x)
-		var length := rng.randf_range(2.15,3.75)
-		var up := 1.0 - i*0.175
-		var color := Color("759147").lerp(Color("102f2c"),i/17.0)
+func _bus_stop(g: Geo, x: float, z: float) -> void:
+	g.box(Vector3(x, 1.45, z), Vector3(2.2, 0.14, 4.4), Color(0.14, 0.45, 0.56, SOLID), false)
+	for sz in [-1.9, 1.9]:
+		g.box(Vector3(x + 0.9, 0.72, z + sz), Vector3(0.14, 1.45, 0.14), Color(0.24, 0.28, 0.34, SOLID), false)
+	g.box(Vector3(x + 0.95, 0.9, z), Vector3(0.08, 1.3, 3.6), Color(0.75, 0.88, 0.95, EMISSIVE), false)
+
+func _canyon_arch(g: Geo) -> void:
+	var c1 := Color(0.70, 0.36, 0.23, SOLID)
+	var c2 := Color(0.58, 0.29, 0.20, SOLID)
+	for side in [-1, 1]:
+		g.pole(Vector3(side * 15.0, -0.2, -32.0), Vector3(side * 10.5, 11.2, -32.0), 4.2, c1, 2.8, 7, false)
+	g.box(Vector3(0, 12.6, -32.0), Vector3(26.0, 3.6, 5.2), c2, true)
+	g.box(Vector3(0, 14.8, -32.0), Vector3(19.0, 2.0, 4.2), c1, true)
+
+func _canyon_mesa(g: Geo, x: float, z: float, h: float, seed_i: int) -> void:
+	var pal := [Color(0.70, 0.36, 0.24, SOLID), Color(0.58, 0.29, 0.22, SOLID), Color(0.78, 0.45, 0.29, SOLID)]
+	var c1: Color = pal[seed_i % 3]
+	var c2: Color = pal[(seed_i + 1) % 3]
+	var p := Vector3(x, -0.2, z)
+	# Sculpted tapered natural rock mesa instead of boxy blocks!
+	g.pole(p, p + Vector3.UP * (h * 0.55), 8.2, c1, 5.4, 7, false)
+	g.pole(p + Vector3.UP * (h * 0.55), p + Vector3.UP * (h * 0.88), 5.6, c2, 3.4, 7, false)
+	g.pole(p + Vector3.UP * (h * 0.88), p + Vector3.UP * h, 3.6, c1, 2.1, 7, false)
+
+func _lamp(g: Geo, x: float, z: float, bright: bool, dir := 1.0) -> void:
+	var p := Vector3(x, 0, z)
+	var metal := Color(0.24, 0.25, 0.29, SOLID)
+	var bulb := Color(1.0, 0.90, 0.65, EMISSIVE) if not bright else Color(0.82, 0.95, 1.0, EMISSIVE)
+	g.pole(p, p + Vector3.UP * 7.2, 0.11, metal, 0.055, 6)
+	g.pole(p + Vector3.UP * 7.2, p + Vector3(-1.3 * dir, 7.9, 0), 0.058, metal, 0.05, 6)
+	g.pole(p + Vector3(-1.3 * dir, 7.9, 0), p + Vector3(-3.4 * dir, 7.9, 0), 0.05, metal, 0.045, 6)
+	g.box(p + Vector3(-3.4 * dir, 7.88, 0), Vector3(1.25, 0.14, 0.36), metal, false)
+	g.box(p + Vector3(-3.4 * dir, 7.78, 0), Vector3(1.12, 0.07, 0.28), bulb, false)
+	if dir > 0.0 and not bright:
+		g.box(p + Vector3(-0.55, 4.65, 0), Vector3(0.92, 2.45, 0.07), Color(0.08, 0.48, 0.52, SOLID), false)
+		for k in 3:
+			g.box(p + Vector3(-0.55, 4.05 + k * 0.42, 0.06), Vector3(0.64, 0.16, 0.04), Color(0.76, 1.0, 0.29, EMISSIVE), false)
+
+func _neon_arch(g: Geo, id: int) -> void:
+	var steel := Color(0.14, 0.16, 0.22, SOLID)
+	var accent := Color(0.18, 0.92, 1.0, EMISSIVE) if id == 1 else Color(1.0, 0.28, 0.72, EMISSIVE)
+	for side in [-1, 1]:
+		g.box(Vector3(side * 8.6, 4.2, -32.0), Vector3(0.55, 8.4, 0.75), steel, false)
+		g.box(Vector3(side * 8.28, 4.2, -32.0), Vector3(0.12, 7.6, 0.22), accent, false)
+	g.box(Vector3(0, 8.2, -32.0), Vector3(17.8, 0.55, 0.78), steel, false)
+	g.box(Vector3(0, 7.86, -32.0), Vector3(17.2, 0.14, 0.24), accent, false)
+
+func _palm(g: Geo, x: float, z: float, h: float) -> void:
+	var p := Vector3(x, 0, z)
+	var crown := p + Vector3(rng.randf_range(-1.2, 1.2), h, 0)
+	var mid := p.lerp(crown, 0.52) + Vector3(0.26, 0, 0.22)
+	g.pole(p, mid, 0.25, Color(0.35, 0.26, 0.21, SOLID), 0.17, 7)
+	g.pole(mid, crown, 0.17, Color(0.45, 0.33, 0.25, SOLID), 0.13, 7)
+	for i in 14:
+		var a := float(i) * 2.4
+		var dir := Vector3(cos(a), 0, sin(a))
+		var side := Vector3(-dir.z, 0, dir.x)
+		var length := rng.randf_range(2.2, 3.6)
+		var up := 1.0 - float(i) * 0.15
+		var col := Color(0.36, 0.54, 0.22, SOLID).lerp(Color(0.08, 0.22, 0.16, SOLID), float(i) / 14.0)
 		var last := crown
-		for j in range(1,6):
-			var t := j/5.0
-			var tip := crown + dir*t*length+Vector3.UP*(up*t+sin(t*PI)*0.98)
-			var w := (1.05-t)*0.52
-			for k in [-1,1]:
-				var leaf: Vector3 = side*k*w-dir*0.29-Vector3.UP*0.22
-				g.face(last,tip,tip+leaf,last+leaf*0.78,color.darkened(0.14 if k==1 else 0))
+		for j in range(1, 5):
+			var t := float(j) / 4.0
+			var tip := crown + dir * t * length + Vector3.UP * (up * t + sin(t * PI) * 0.92)
+			var w := (1.06 - t) * 0.48
+			for k in [-1, 1]:
+				var leaf: Vector3 = side * float(k) * w - dir * 0.26 - Vector3.UP * 0.22
+				g.face(last, tip, tip + leaf, last + leaf * 0.78, col if k < 0 else Color(col.r * 0.85, col.g * 0.85, col.b * 0.85, SOLID))
 			last = tip
-	if x < 0:
-		# Late afternoon shadows stretch across the asphalt from the water.
-		var shadow := Color(0.135,0.15,0.193,0.35)
-		var a := Vector3(x,0.007,z)
-		var b := a + Vector3(1.0,0,1.49)*h
-		var w := Vector3(0.22,0,0)
-		g.face(a-w,a+w,b+w,b-w,shadow)
-		for i in 11:
-			var extent := Vector3(3.3*sin(i*2.4),0,4.1*cos(i*2.4))
-			var rib := extent.cross(Vector3.UP)*0.095
-			for j in 6:
-				var t := j/6.0
-				var edge := b + t*extent + rib*sin(t*PI)
-				var tip := b + (t+0.18)*extent + rib*sin((t+0.18)*PI)
-				var swept := rib*(1.2-t) - 0.09*extent
-				g.face(edge,edge+swept,tip+swept*0.54,tip,shadow)
-				g.face(edge,edge-swept,tip-swept*0.54,tip,shadow)
 
-func building(g: Geo, p: Vector3, w: float, h: float, depth: float, kind: int) -> void:
-	var stone: Color = [Color("edd2b8"),Color("c4c3bb"),Color("d99977"),Color("ffedd5")][kind%4]
-	var glass: Color = [Color("497587"),Color("464560"),Color("527082")][kind%3]
-	var size := Vector3(w,h,depth)
-	var pane := glass
-	pane.a = 0.58
-	g.box(p+Vector3.UP*h/2,size,pane)
-	g.box(p+Vector3.UP*(h+0.7),Vector3(w*0.62,1.4,depth*0.64),stone)
-	for i in range(1,int(h/3.3)+1):
-		var y := i*3.3
-		g.box(p+Vector3.UP*y,Vector3(w+0.74,0.44,depth+0.74),stone)
-		g.box(p+Vector3.UP*(y-0.36),Vector3(w+0.12,0.28,depth+0.12),glass.darkened(0.48))
-	for i in 8:
-		g.box(p+Vector3(-w*0.5,h/2,(i/7.0-0.5)*depth),Vector3(0.22,h,0.22 if i%3 else 0.72),stone)
-		g.box(p+Vector3((i/7.0-0.5)*w,h/2,depth*0.5),Vector3(0.22,h,0.22),stone)
-	g.box(p+Vector3(-w/2,3.35,0),Vector3(4,0.42,depth),stone)
-	for k in [-1,1]:
-		g.box(p+Vector3(-w/2-1.6,1.65,k*depth*0.43),Vector3(0.45,3.3,0.45),stone)
+func _pine(g: Geo, x: float, z: float, h: float) -> void:
+	var p := Vector3(x, 0, z)
+	g.pole(p, p + Vector3.UP * (h * 0.36), 0.24, Color(0.32, 0.22, 0.16, SOLID), 0.16, 6)
+	for layer in 3:
+		var y0 := h * (0.28 + layer * 0.22)
+		var y1 := y0 + h * 0.34
+		var r := (1.85 - layer * 0.42) * (h / 5.0)
+		g.pole(p + Vector3.UP * y0, p + Vector3.UP * y1, r, Color(0.16, 0.30, 0.20, SOLID), 0.08, 7, false)
 
-func gantry(g: Geo) -> void:
-	var steel := Color("444b53")
-	g.box(Vector3(8.5,4,-39),Vector3(0.42,8,0.42),steel)
-	g.box(Vector3(1.4,7.7,-39),Vector3(14,0.38,0.37),steel)
+func _building(g: Geo, p: Vector3, w: float, h: float, depth: float, kind: int, biome_id: int) -> void:
+	var stones := [
+		Color(0.89, 0.80, 0.70, 0.32),
+		Color(0.76, 0.77, 0.74, 0.32),
+		Color(0.84, 0.61, 0.48, 0.32),
+		Color(0.92, 0.88, 0.82, 0.32),
+	]
+	if biome_id == Drive.BIOME_NIGHT:
+		stones = [
+			Color(0.22, 0.26, 0.34, 0.32),
+			Color(0.18, 0.21, 0.29, 0.32),
+			Color(0.25, 0.23, 0.33, 0.32),
+			Color(0.16, 0.22, 0.30, 0.32),
+		]
+	var stone: Color = stones[kind % stones.size()]
+	var glass: Color = [GLASS_A, GLASS_B, GLASS_C][kind % 3]
+	g.box(p + Vector3.UP * h * 0.5, Vector3(w, h, depth), glass, false)
+	g.box(p + Vector3.UP * (h + 0.9), Vector3(w * 0.62, 1.8, depth * 0.64), stone, false)
+	# Aviation red beacon spire on tall towers!
+	if h > 46.0:
+		g.pole(p + Vector3.UP * (h + 1.8), p + Vector3.UP * (h + 10.5), 0.22, stone, 0.08, 6)
+		g.box(p + Vector3.UP * (h + 10.8), Vector3(0.45, 0.45, 0.45), Color(1.0, 0.14, 0.12, EMISSIVE), false)
+	for i in range(1, int(h / 3.4) + 1):
+		var y := float(i) * 3.4
+		g.box(p + Vector3.UP * y, Vector3(w + 0.68, 0.44, depth + 0.68), stone, false)
+	for i in 5:
+		var t := float(i) / 4.0 - 0.5
+		g.box(p + Vector3(-w * 0.5, h * 0.5, t * depth), Vector3(0.28, h, 0.38), stone, false)
+	var face_x := -w * 0.5 if p.x > 0 else w * 0.5
+	var dir_in := -1.0 if p.x > 0 else 1.0
+	var awning_col: Color = [Color(0.08, 0.56, 0.60, SOLID), Color(0.82, 0.32, 0.22, SOLID), Color(0.18, 0.32, 0.58, SOLID)][kind % 3]
+	g.box(p + Vector3(face_x + dir_in * 1.3, 3.45, 0), Vector3(2.8, 0.42, depth * 0.94), awning_col, false)
+	if biome_id == Drive.BIOME_NIGHT or kind % 2 == 0:
+		var neon_c: Color = [Color(1.0, 0.78, 0.36, EMISSIVE), Color(0.20, 0.92, 1.0, EMISSIVE), Color(1.0, 0.34, 0.68, EMISSIVE)][kind % 3]
+		g.box(p + Vector3(face_x + dir_in * 2.72, 3.55, 0), Vector3(0.08, 0.16, depth * 0.86), neon_c, false)
+	for k in [-1, 1]:
+		g.box(p + Vector3(face_x + dir_in * 2.1, 1.7, k * depth * 0.42), Vector3(0.42, 3.4, 0.42), stone, false)
+
+func _gantry(g: Geo) -> void:
+	var steel := Color(0.26, 0.29, 0.34, SOLID)
+	g.box(Vector3(8.5, 4.0, -39.0), Vector3(0.42, 8.0, 0.42), steel, false)
+	g.box(Vector3(1.4, 7.7, -39.0), Vector3(14.0, 0.40, 0.38), steel, false)
 	for x in Drive.LANES:
-		g.box(Vector3(x,7.4,-38.7),Vector3(3.57,1.75,0.15),Color("e0edde"))
-		g.box(Vector3(x,7.4,-38.6),Vector3(3.45,1.63,0.1),Color("126465"))
-		var base := Vector3(x,6.85,-38.52)
-		g.box(base+Vector3.UP*0.54,Vector3(0.17,1.05,0.04),Color.WHITE)
-		for k in [-1,1]:
-			g.pole(base+Vector3(k*0.48,0.64,0),base+Vector3.UP*1.13,0.10,Color.WHITE)
+		g.box(Vector3(x, 7.4, -38.7), Vector3(3.55, 1.75, 0.16), Color(0.88, 0.92, 0.88, 0.36), false)
+		g.box(Vector3(x, 7.4, -38.58), Vector3(3.42, 1.62, 0.10), Color(0.06, 0.40, 0.40, SOLID), false)
+		var base := Vector3(x, 6.85, -38.50)
+		g.box(base + Vector3.UP * 0.54, Vector3(0.18, 1.04, 0.05), Color(1.0, 1.0, 1.0, EMISSIVE), false)
+		for k in [-1, 1]:
+			g.pole(base + Vector3(k * 0.48, 0.64, 0), base + Vector3.UP * 1.13, 0.10, Color(1.0, 1.0, 1.0, EMISSIVE), 0.10, 6)
 
-func backdrop() -> void:
+func _build_backdrop(biome_id: int) -> void:
 	var g := Geo.new()
-	for side in [-1,1]:
+	var is_night := biome_id == Drive.BIOME_NIGHT
+	var is_canyon := biome_id == Drive.BIOME_CANYON
+	for side in [-1, 1]:
 		for layer in 2:
-			var last := Vector3(-540,-4,side*(345-layer*75))
-			for j in 65:
-				var peak := Vector3(-540+j*14,10+14*sin(j*0.46+layer)+rng.randf_range(1,12),last.z)
-				peak.y = maxf(peak.y,3.0)
-				g.face(last,peak,Vector3(peak.x,-15,peak.z),Vector3(last.x,-15,last.z),Color("745d77") if layer==0 else Color("685567"))
+			var mcol := Color(0.44, 0.35, 0.46, SOLID) if layer == 0 else Color(0.38, 0.31, 0.40, SOLID)
+			if is_canyon:
+				mcol = Color(0.62, 0.32, 0.24, SOLID) if layer == 0 else Color(0.50, 0.25, 0.20, SOLID)
+			elif is_night:
+				mcol = Color(0.06, 0.08, 0.16, SOLID) if layer == 0 else Color(0.04, 0.05, 0.11, SOLID)
+			var last := Vector3(-540, -6, side * (360 - layer * 78))
+			for j in 68:
+				var h := 14.0 + (26.0 if is_canyon else 15.0) * sin(j * 0.44 + layer) + rng.randf_range(2.0, 16.0)
+				var peak := Vector3(-540 + j * 16.0, maxf(4.0, h), last.z)
+				g.face(last, peak, Vector3(peak.x, -18, peak.z), Vector3(last.x, -18, last.z), mcol)
 				last = peak
-		for i in 52:
-			var x := rng.randf_range(-136,112)
-			var h := rng.randf_range(12,58) * (0.36 if x < -65 else 1.0)
-			var p := Vector3(x,-5,side*rng.randf_range(154,245))
-			var tint := Color("3c5368").lerp(Color("978090"),rng.randf())
-			g.box(p+Vector3.UP*h/2,Vector3(9,h,10),tint)
-			if i%4 == 1:
-				g.box(p+Vector3.UP*h,Vector3(5,h*0.24,5),tint)
-				g.pole(p+Vector3.UP*h,p+Vector3.UP*(h+13),0.31,tint)
-			for j in range(3,int(h),4):
-				g.box(p+Vector3.UP*j,Vector3(9.2,0.55,10.2),Color("dba88c"))
-	var distant := surface.duplicate()
-	distant.set_shader_parameter("curve",false)
-	Geo.instance(skyline,g.mesh(distant))
+		if not is_canyon:
+			for i in 48:
+				var x := rng.randf_range(-138.0, 118.0)
+				if biome_id == Drive.BIOME_COAST and x < 18.0:
+					continue
+				var h := rng.randf_range(16.0, 64.0) * (0.42 if x < -65.0 else 1.0)
+				var p := Vector3(x, -6, side * rng.randf_range(158.0, 255.0))
+				var tint := (Color(0.14, 0.19, 0.28, 0.58) if is_night else Color(0.26, 0.36, 0.46, 0.58)).lerp(
+					Color(0.32, 0.28, 0.44, 0.58) if is_night else Color(0.62, 0.52, 0.58, 0.58), rng.randf())
+				g.box(p + Vector3.UP * h * 0.5, Vector3(10.0, h, 10.0), tint, false)
+				if i % 4 == 1:
+					g.box(p + Vector3.UP * h, Vector3(5.0, h * 0.22, 5.0), tint, false)
+					g.pole(p + Vector3.UP * h, p + Vector3.UP * (h + 14.0), 0.30, tint, 0.12, 6)
+	Geo.instance(skyline, g.mesh(distant_mat))
