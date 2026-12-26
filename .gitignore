@@ -1,6 +1,8 @@
 .godot/
 build/
+brag-output/composition/
 *.keystore
 *.jks
 *.apk
+!releases/*.apk
 *.aab

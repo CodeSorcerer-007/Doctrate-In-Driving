@@ -1,76 +1,111 @@
-# Doctrate Driving
+# Doctrate Driving — v2.0
 
-An original offline Android driving game built in Godot 4.7.2. This first playable build puts a fictional Azure coupe and a delivery truck on a sunset coastal boulevard. It uses arcade handling, a live rear view and short missions. No accounts, ads, purchases or internet permission.
+<p align="center">
+  <img src="docs/media/brag.gif" alt="Doctrate Driving v2.0 Launch Brag" width="760" />
+</p>
 
-## First drive
+An original, completely offline Android 3D driving game built with **Godot 4.7.2** (GL Compatibility / OpenGL ES 3.2), tuned and verified on a **Google Pixel 3a XL** (Qualcomm Adreno 615). Zero accounts, ads, in-app purchases, or internet permissions.
 
-Install the ARM64 debug APK on a test device and hold it in landscape. The game opens on Coastal Run. The clock starts when you press the lime accelerator. The grey pedal brakes. Drag around the wheel to steer and release to straighten. Stop before tapping the D/R selector to change direction.
+## Download APK
 
-- Tap the flag at the top left for missions. Use **2P / Pass & Play** to compete on one device. Each driver gets the same 800 m route and stock car. The fastest time wins.
-- Tap the camera to switch between chase and cockpit. The three cockpit mirrors share one panoramic rear camera.
-- Pause to restart, change graphics quality or visit the garage. Solo finishes award credits. Paint is free. Service costs 50 credits and an engine upgrade costs 200. Condition affects top speed. Paint, condition, upgrades, credits, graphics quality and personal bests are stored locally in `user://driver.cfg`.
-- For parking, steer into the green bay on the right. Use the overhead guide for the final metres. Straighten and stop with the vehicle centred. If you overshoot, brake, shift to R and back up.
-- For Economy, cruise at moderate speed and lift off the accelerator to coast. For Lane Drive, make small corrections through bends. In Hot Pursuit, watch the gap to the patrol car.
+- **Android ARM64 (v2.0.0, versionCode 3, signed v2+v3, ~27.4 MB):** [releases/Doctrate-Driving-v2.0.0.apk](releases/Doctrate-Driving-v2.0.0.apk)
+- **Full launch video (with audio, 1280×640 30 fps):** [brag-output/brag.mp4](brag-output/brag.mp4)
 
-| Mission | Objective |
-| --- | --- |
-| Coastal Run | Complete 900 m in traffic |
-| Lane Drive | Stay in the centre lane for 500 m |
-| Parking | Stop inside the bay at 135 m |
-| Economy | Cover 700 m within the fuel budget |
-| Speed Rush | Hold at least 120 km/h for eight consecutive seconds within 1 km |
-| Time Trial | Finish 800 m within 32 seconds |
-| Heavy Haul | Drive the truck for 600 m without a collision |
-| Hot Pursuit | Reach 950 m before the patrol closes the gap |
-| Free Drive | Cruise indefinitely on the repeating 1.28 km route |
+> Requires Android 7.0+ (arm64-v8a) with OpenGL ES 3. No internet permission requested.
 
-## Development
+## Screenshots (Google Pixel 3a XL)
 
-Use Godot 4.7.2 standard edition. Open `project.godot` and press F5, or run from the project root.
+| Title & Open Sunset Boulevard | Garage 2.0 (`ENV: RAIN` + 6 Cars) |
+| :---: | :---: |
+| ![Title Screen](docs/screenshots/title.png) | ![Garage Rain Showroom](docs/screenshots/garage-rain.png) |
+
+| Cockpit 2.0 + Live Top-Right GPS | Night Expressway Hot Pursuit |
+| :---: | :---: |
+| ![Cockpit GPS View](docs/screenshots/cockpit-gps.png) | ![Night Hot Pursuit](docs/screenshots/night-pursuit.png) |
+
+| Canyon Dusk Heavy Haul (`Titan Freight`) | Metro Downtown Parking Approach |
+| :---: | :---: |
+| ![Canyon Truck Heavy Haul](docs/screenshots/canyon-truck.png) | ![Downtown Parking Bay](docs/screenshots/parking-downtown.png) |
+
+| 12-Mode Missions Grid | Unlockable Badges (12 Total) |
+| :---: | :---: |
+| ![Missions Grid](docs/screenshots/missions.png) | ![Badges Modal](docs/screenshots/badges.png) |
+
+![Tabbed Settings](docs/screenshots/settings.png)
+
+## Highlights
+
+- **12 Game Modes (3-Star Progression + Daily Drive):**
+  - **Coastal Run** (`Sunset Coast` — 1000 m traffic overtake run with speed cameras & slipstream)
+  - **Downtown** (`Metro Downtown` — 900 m with 4-way intersections, glowing traffic lights, and cross-traffic)
+  - **Lane Drive** (`Sunset Coast` — 600 m precision centre-lane mastery through sweeping bends)
+  - **Parking** (`Metro Downtown` — 3 selectable bays: Pull-In, Reverse, and Curb Parallel with top-down alignment radar, tumble-able bay cones, and proximity beeper)
+  - **Economy** (`Canyon Dusk` — 850 m fuel-efficiency challenge)
+  - **Speed Rush** (`Night Expressway` — 1150 m, hold 130+ km/h for 7 seconds with Nitro & speed cameras)
+  - **Time Trial** (`Canyon Dusk` — 900 m sprint under 29 s with checkpoints & **personal-best Ghost Rival**)
+  - **Heavy Haul** (`Canyon Dusk` — 700 m delivering cargo in the Titan Haul truck with live **Cargo HP**)
+  - **Hot Pursuit** (`Night Expressway` — 1050 m escape from a visible patrol interceptor, roadblock cones, flashing lightbars, and siren)
+  - **Taxi Fare** (`Metro Downtown` — 780 m VIP passenger ride with live **Comfort** meter)
+  - **Free Drive** (Endless seamless 1.28 km loop with selectable biome & dynamic rain)
+  - **2P / Pass & Play** (Equal stock Azure GT turn-taking duel on one device with **P1 Ghost Replay** on run 2)
+- **4 Detailed Biomes + Dynamic Rain:**
+  - **Sunset Coast:** Golden sandy beach, beach umbrellas, bobbing sailboats, palms, ocean water shader, boardwalk.
+  - **Metro Downtown:** Closer intersections (`95 m` first light), glowing signal halos, live cross-traffic, bus stop shelters, curtain-wall skyscrapers.
+  - **Night Expressway:** Stars, moon, wet neon reflections, aviation tower spires, dynamic headlight cones & underglow pools.
+  - **Canyon Dusk:** Sculpted tapered rock mesas, sandstone highway arch, twilight clouds, evergreens.
+  - **Dynamic Rain Weather:** Overcast stormy sky, wet road puddles with raindrop ripples, 3D falling rain streaks, tire water spray rooster-tails, and animated cockpit windshield wipers + droplets.
+- **6 Playable Vehicles (Live 3D Garage Showroom w/ Environment Switcher):**
+  - `Azure GT` (Sport Coupe — Starter)
+  - `Solara RS` (Agile Compact — 250 CR)
+  - `Kodiak X` (Luxury SUV — 450 CR)
+  - `Titan Haul` (Cab-Over Cargo Truck — 550 CR / free in Heavy Haul)
+  - `Spectre PD` (Patrol Interceptor — 680 CR, working push-bar & flashing lightbar)
+  - `Vortex GT-R` (Hyper Coupe — 850 CR)
+- **Garage 2.0 Customization, Tuning & Maintenance:**
+  - Drag to orbit the live 3D car showroom + **ENV switcher** (`SUNSET`, `DAY`, `NIGHT`, `RAIN`).
+  - Stat comparison bars (`SPD`, `ACC`, `GRP`, `ARM`), 8 metallic flake clearcoat paints, 4 rim finishes, **5 neon underglow colors**, **8 custom license plates**, and racing stripe toggle.
+  - 4 upgrade tracks (Engine, Brakes, Tires/Grip, Nitro/Eco — Levels 0–3).
+  - Multi-component damage (`Body`, `Engine`, `Tires`) with scuffing, hood smoke below 55%, and individual or discounted Full Service repairs.
+- **12 Unlockable Badges & Daily Challenge:** Track achievements in the dedicated Badges screen; beat the offline daily featured mission for a `+120 CR` bonus.
+- **Cameras, Controls, Accessibility & 6-Bus Procedural Audio:**
+  - **3 Cameras:** Chase (spring follow + trauma-squared shake + hit-stop micro-freeze + FOV speed boost), **Cockpit 2.0** (analog/digital cluster, stalks, vents, **sweeping rain wipers & droplets**, side/rear mirrors), and Hood camera.
+  - **Live GPS Minimap** placed top-right across all camera views showing road curvature, traffic dots, intersection light color, speed cameras, ghost rival, patrol dot, parking bay, and finish line.
+  - **Controls:** Touch Wheel, Arrows, or Tilt (with calibration), **Auto or Manual Paddle Gearbox (`+`/`−`)**, **Left-Handed Layout Swap**, adjustable **HUD Opacity**, **Shake Strength**, **Reduce Flash**, **FPS Counter**, Turn Signals, Horn, Handbrake, Nitro, and First-Run Micro-Hints.
+  - **6-Bus Audio (`Master`, `Music`, `Engine`, `SFX`, `Ambience`, `UI`):** Perceptual squared volume sliders, original 120 BPM coastal synthwave cruise loop with ducking, engine loop, rain loop, shoulder rumble strip audio, tire screech, wind, patrol siren, speed-cam shutter, cone bump, turbo blowoff, horn, chimes, and badge fanfare.
+
+## Keyboard Controls (Desktop)
+
+- `W/A/S/D` or Arrow Keys: Accelerate, Steer, Brake
+- `Space`: Brake | `H`: Handbrake | `Shift`: Nitro
+- `G`: Shift D/R (stopped) | `[` / `]`: Manual Gear Down / Up
+- `C`: Cycle Camera | `L`: Headlights | `Q` / `E`: Left / Right Turn Signal | `B`: Horn
+- `M`: Missions | `P` / `Esc`: Pause / Back | `R`: Restart
+
+## Development & Automated Tests
+
+Open `project.godot` in **Godot 4.7.2** standard edition (GL Compatibility renderer), or run from the CLI:
 
 ```sh
 godot --headless --import
-godot
-```
-
-Use WASD or arrow keys, Space for braking, G to shift, C for camera, M for missions, P or Escape for pause and R to restart. A mouse can operate one touch control at a time.
-
-```sh
+godot --headless -s tests/compile_shaders.gd
 godot --headless -s tests/driving.gd
 godot --audio-driver Dummy --resolution 1440x720 -s tests/play.gd -- --test
 ```
 
-The first suite replays steering and pedal inputs at 60 Hz, including wins and failures. The second needs a graphical display and sends synthetic touch events through the viewport. The `--test` argument isolates the real profile. On a supported Linux display, add `--rendering-driver opengl3_es` to exercise the GLES path.
-
-### Android build
-
-Install matching Godot export templates, a JDK, Android SDK platform tools and build tools 36.0.0. Set Java SDK Path and Android SDK Path under Editor Settings → Export → Android. The included preset uses Godot's APK template and debug signing. No custom Gradle build is needed.
+### Android ARM64 Export
 
 ```sh
 mkdir -p build
-godot --headless --import
 godot --headless --export-debug Android build/Doctrate-Driving.apk
 apksigner verify --verbose build/Doctrate-Driving.apk
 adb install -r build/Doctrate-Driving.apk
 ```
 
-The last command requires a connected, authorized Android phone. The package is `org.doctrate.driving` for ARM64, Android 7.0+ with OpenGL ES 3 support. A debug build is for testing. Use your own release key before distribution.
+- Package: `org.doctrate.driving` (ARM64, Android 7.0+, OpenGL ES 3, no internet permission).
+- Profile storage: `user://driver.cfg` (version 3, atomic temp-file save).
 
-## Pixel 3a XL test plan
+## Credits
 
-Low is the Android default. It targets 30 fps at 60% 3D resolution with full-resolution controls and a reduced mirror refresh rate. Medium targets 45 fps at 78% resolution. High targets 60 fps at native resolution with 2× MSAA. These are configured caps. Frame pacing, battery use and thermal performance still need device measurements.
-
-1. Start in airplane mode. Accelerate and steer simultaneously, brake, shift, switch cameras and test Android Back and background/resume.
-2. Drive through dense traffic for ten minutes on Low. Measure sustained frame time, heat and touch latency. Check 33.3 ms frame pacing before increasing resolution.
-3. Complete a route, buy an upgrade, restart and confirm saved progress. Check that both local competitors start with identical vehicles.
-4. Try parking from both cameras and verify mirror readability at device size.
-
-## Scope and next milestones
-
-This build uses procedural meshes, stylized shaders, simplified collisions and a single route. Damage is a condition value. Truck handling and police pursuit use arcade rules. Multiplayer is same-device turn-taking. Keep solo play completely offline.
-
-1. Tune steering, traffic and graphics using phone measurements. Add remappable pedal and wheel placement.
-2. Add intersection and parking layouts, richer vehicle interiors, material detail, improved lighting and visible body damage within the measured frame budget.
-3. Expand vehicle maintenance and the garage. Explore optional local Wi-Fi races if simultaneous multiplayer is desired.
-
-The Barlow fonts are bundled under the SIL Open Font License in `assets/`. Godot and third-party engine notices are in `notices/`.
+- Fonts: Barlow & Barlow Condensed (SIL Open Font License — see `assets/*-OFL.txt`).
+- Launch brag video music: Sascha Ende, [ende.app](https://ende.app/en) (*Happy Beats / Business Moves Vol. 10*, CC BY 4.0); SFX by [Kenney](https://kenney.nl/) (CC0).
+- In-game audio, 3D geometry, shaders, and UI: 100% original procedural assets.

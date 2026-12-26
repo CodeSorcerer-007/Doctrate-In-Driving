@@ -1,0 +1,1 @@
+Built Doctrate Driving v2.0 — a completely offline Android 3D driving game in Godot 4.7 with 12 modes, 6 cars, dynamic rain, cockpit GPS, and 6-bus procedural synthwave audio. Zero ads, zero accounts, one 27 MB APK verified on a Pixel 3a XL.
