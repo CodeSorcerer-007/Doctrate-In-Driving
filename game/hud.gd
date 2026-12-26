@@ -1,20 +1,39 @@
 extends Control
 
 const Drive = preload("res://game/drive.gd")
+const CitySim = preload("res://game/city_sim.gd")
 const Vehicle = preload("res://game/vehicle.gd")
+
+const MISSION_CATALOG := [
+	["Highway",      "Coast traffic weave",       "SUNSET COAST", false],
+	["City Turn",    "4-way junctions & signals", "CITY GRID",    true],
+	["Lane Drive",   "Center lane through turns", "CITY GRID",    true],
+	["Parking",      "Bay lot • Shift to P",      "CITY GRID",    true],
+	["Fuel Saver",   "Coast in N & save fuel",    "CANYON GRID",  true],
+	["Speed Rush",   "Hold 130 km/h for 7 s",     "NIGHT HWY",    false],
+	["Time Trial",   "Beat the 29s ghost sprint", "CANYON HWY",   false],
+	["Heavy Haul",   "Wide-turn cargo delivery",  "CANYON GRID",  true],
+	["Hot Pursuit",  "Shake patrol on turns",     "NIGHT GRID",   true],
+	["VIP Escort",   "Smooth turns & stops",      "CITY GRID",    true],
+	["Free Drive",   "Open 2D city grid",         "CITY GRID",    true],
+	["2P Duel",      "Pass & play ghost duel",    "SUNSET COAST", false],
+	["Broken Brake", "No brakes! Shift N & turn", "CITY GRID",    true],
+	["Drift King",   "Drift corners to 120 m",    "NIGHT GRID",   true],
+]
 const TITLE = preload("res://assets/BarlowCondensed-ExtraBoldItalic.ttf")
 const TYPE = preload("res://assets/Barlow-SemiBold.ttf")
 
 const LIME := Color("c2ff49")
 const CYAN := Color("38bdf8")
 const AMBER := Color("fbbf24")
-const INK := Color("0a0f17")
-const GLASS := Color("0b111ce8")
-const PANEL := Color("161f2ce8")
-const MUTED := Color("9fb1c2")
+const INK := Color("080d14")
+const GLASS := Color("0a111ce6")
+const PANEL := Color("141e2ce8")
+const MUTED := Color("a9bbd0")
 const ALERT := Color("ff5238")
 const WHITE := Color.WHITE
-const RIM := Color("ffffff38")
+const RIM := Color("ffffff3c")
+const SPECULAR := Color("ffffff26")
 const PAD := 26.0
 
 var game
@@ -34,6 +53,9 @@ var nitro_held := false
 var steer := 0.0
 var fingers := {}
 var actions := {}
+var sliders := {} # id -> {rect, val, min, max}
+var active_slider := ""
+var active_slider_id := -999
 var styles := {}
 var w := 1280.0
 var h := 720.0
@@ -65,12 +87,33 @@ func setup(owner_game) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 77
 	_rain_drops.clear()
-	for i in 26:
+	for i in 30:
 		_rain_drops.append(Vector3(rng.randf(), rng.randf(), rng.randf_range(0.35, 0.95)))
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	resized.connect(layout)
 	layout()
+
+func _cb(col: Color) -> Color:
+	# Colorblind-safe palette adaptation (Protanopia / Deuteranopia / Tritanopia)
+	var cb: int = int(game.colorblind) if game else 0
+	if cb == 0:
+		return col
+	if col.is_equal_approx(ALERT):
+		return Color("e66101") if cb in [1, 2] else Color("dc267f")
+	if col.is_equal_approx(LIME):
+		return Color("60a5fa") if cb in [1, 2] else Color("38bdf8")
+	if col.is_equal_approx(Color("22c55e")):
+		return Color("38bdf8") if cb in [1, 2] else Color("2dd4bf")
+	return col
+
+func _device_tag() -> String:
+	if not OS.has_feature("mobile"):
+		return "DESKTOP • GLES3"
+	var m := OS.get_model_name().strip_edges().to_upper()
+	if m.is_empty():
+		return "ANDROID • GLES3"
+	return m.substr(0, 18)
 
 func layout() -> void:
 	w = size.x
@@ -102,6 +145,8 @@ func release() -> void:
 	steer = 0.0
 	wheel_drag = 0.0
 	garage_drag_id = -999
+	active_slider = ""
+	active_slider_id = -999
 
 func open(next: String) -> void:
 	var was_garage := page == "garage"
@@ -113,7 +158,10 @@ func open(next: String) -> void:
 		previous_result = next
 	if page != "settings":
 		confirm_reset = false
+	if page == "badges":
+		game.backfill_badges()
 	actions.clear()
+	sliders.clear()
 	layout()
 	if was_garage or page == "garage":
 		game.apply_showroom_env()
@@ -139,18 +187,47 @@ func tell(message: String) -> void:
 
 func popup(message: String, col := LIME) -> void:
 	pop_msg = message
-	pop_col = col
+	pop_col = _cb(col)
 	pop_until = Time.get_ticks_msec() + 1450
 
 func _ca(col: Color) -> Color:
 	var a: float = clampf(float(game.control_opacity), 0.55, 1.0) if game else 1.0
 	return Color(col.r, col.g, col.b, col.a * a)
 
+func _apply_slider(sid: String, px: float) -> void:
+	if not sliders.has(sid):
+		return
+	var sdef: Dictionary = sliders[sid]
+	var r: Rect2 = sdef.rect
+	var frac := clampf((px - r.position.x) / maxf(1.0, r.size.x), 0.0, 1.0)
+	var v: float = lerpf(float(sdef.min), float(sdef.max), frac)
+	match sid:
+		"sld_opacity":
+			game.control_opacity = v
+		"sld_master":
+			game.sound.master_vol = v
+			game.sound.apply_volumes()
+		"sld_music":
+			game.sound.music_vol = v
+			game.sound.apply_volumes()
+		"sld_engine":
+			game.sound.engine_vol = v
+			game.sound.apply_volumes()
+		"sld_sfx":
+			game.sound.sfx_vol = v
+			game.sound.apply_volumes()
+		"sld_ambience":
+			game.sound.ambience_vol = v
+			game.sound.apply_volumes()
+		"sld_ui":
+			game.sound.ui_vol = v
+			game.sound.apply_volumes()
+
 func act(id: String) -> void:
 	game.sound.ui_click()
 	match id:
 		"play":
-			game.begin(sim.mode)
+			game.begin(game.active_slot if game.active_slot >= 0 else sim.mode)
 		"daily":
 			game.begin(game.daily_mode())
 		"resume":
@@ -160,9 +237,9 @@ func act(id: String) -> void:
 		"back": back()
 		"title": open("title")
 		"routes", "garage", "pause", "settings", "badges": open(id)
-		"again": game.begin(sim.mode)
+		"again": game.begin(game.active_slot)
 		"next_mode":
-			var nxt := (sim.mode + 1) % Drive.FREE
+			var nxt: int = (int(game.active_slot) + 1) % MISSION_CATALOG.size()
 			game.begin(nxt)
 		"handoff": game.begin(Drive.DUEL, true)
 		"camera":
@@ -170,13 +247,27 @@ func act(id: String) -> void:
 			game.hints_done["cam"] = true
 			tell(["CHASE CAMERA", "COCKPIT VIEW", "HOOD CAMERA"][game.cam_mode])
 		"lights":
-			sim.headlights = not sim.headlights
+			if game.in_city:
+				game.city_sim.headlights = not game.city_sim.headlights
+				sim.headlights = game.city_sim.headlights
+			else:
+				sim.headlights = not sim.headlights
 			tell("HEADLIGHTS ON" if sim.headlights else "HEADLIGHTS OFF")
-		"sig_l": sim.toggle_signal(-1)
-		"sig_r": sim.toggle_signal(1)
+		"sig_l":
+			if game.in_city:
+				game.city_sim.toggle_signal(-1)
+			else:
+				sim.toggle_signal(-1)
+		"sig_r":
+			if game.in_city:
+				game.city_sim.toggle_signal(1)
+			else:
+				sim.toggle_signal(1)
 		"horn": sim.honk()
 		"shift":
-			if absf(sim.speed) >= 1.2:
+			if game.in_city:
+				game.city_sim.cycle_prnd()
+			elif absf(sim.speed) >= 1.2:
 				tell("STOP TO CHANGE GEAR")
 			else:
 				sim.shift()
@@ -184,6 +275,15 @@ func act(id: String) -> void:
 		"gear_down": sim.shift_down()
 		"quality":
 			game.set_quality((game.quality + 1) % 3)
+			game.save_profile()
+		"fps_cap":
+			var ci: int = int(game.FPS_CAPS.find(game.fps_cap))
+			game.fps_cap = int(game.FPS_CAPS[(ci + 1) % game.FPS_CAPS.size()])
+			game.apply_display_pacing()
+			game.save_profile()
+		"vsync":
+			game.vsync_enabled = not game.vsync_enabled
+			game.apply_display_pacing()
 			game.save_profile()
 		"control_mode":
 			game.control_mode = (game.control_mode + 1) % 3
@@ -225,6 +325,13 @@ func act(id: String) -> void:
 			game.save_profile()
 		"reduce_flash":
 			game.reduce_flash = not game.reduce_flash
+			game.save_profile()
+		"colorblind":
+			game.colorblind = (game.colorblind + 1) % 4
+			game.save_profile()
+		"mute_all":
+			game.sound.muted = not game.sound.muted
+			game.sound.apply_volumes()
 			game.save_profile()
 		"showroom_env":
 			game.showroom_env = (game.showroom_env + 1) % 4
@@ -288,6 +395,10 @@ func act(id: String) -> void:
 			elif id.begins_with("route"):
 				var mid := id.trim_prefix("route").to_int()
 				game.begin(mid)
+			elif id.begins_with("prnd_"):
+				var gm := id.trim_prefix("prnd_").to_int()
+				if game.in_city:
+					game.city_sim.set_gear(gm)
 			elif id.begins_with("parkstage"):
 				var st := id.trim_prefix("parkstage").to_int()
 				game.begin(Drive.PARK, false, false, -1, st)
@@ -325,7 +436,7 @@ func act(id: String) -> void:
 				_cycle_vol(id.trim_prefix("vol_"))
 
 func _repair_cost(missing: int) -> int:
-	return 0 if missing <= 0 else maxi(10, int(ceilf(missing * 0.7)))
+	return 0 if missing <= 0 else maxi(10, int(ceilf(missing * 0.65)))
 
 func _repair_part(part: String) -> void:
 	var cur := sim.body_hp if part == "body" else (sim.engine_hp if part == "engine" else sim.tire_hp)
@@ -367,6 +478,8 @@ func _cycle_vol(bus: String) -> void:
 	if bus == "music": cur = game.sound.music_vol
 	elif bus == "engine": cur = game.sound.engine_vol
 	elif bus == "sfx": cur = game.sound.sfx_vol
+	elif bus == "ambience": cur = game.sound.ambience_vol
+	elif bus == "ui": cur = game.sound.ui_vol
 	var next_v := 0.0
 	for sv in steps:
 		if float(sv) > cur + 0.05:
@@ -375,7 +488,9 @@ func _cycle_vol(bus: String) -> void:
 	if bus == "master": game.sound.master_vol = next_v
 	elif bus == "music": game.sound.music_vol = next_v
 	elif bus == "engine": game.sound.engine_vol = next_v
-	else: game.sound.sfx_vol = next_v
+	elif bus == "sfx": game.sound.sfx_vol = next_v
+	elif bus == "ambience": game.sound.ambience_vol = next_v
+	else: game.sound.ui_vol = next_v
 	game.sound.apply_volumes()
 	game.save_profile()
 
@@ -410,6 +525,10 @@ func _input(event: InputEvent) -> void:
 
 func pointer(id: int, p: Vector2, down: bool) -> void:
 	if not down:
+		if id == active_slider_id:
+			active_slider = ""
+			active_slider_id = -999
+			game.save_profile()
 		if id == garage_drag_id:
 			garage_drag_id = -999
 		if fingers.get(id, "") == "wheel":
@@ -426,6 +545,15 @@ func pointer(id: int, p: Vector2, down: bool) -> void:
 		if vals.has("left"): steer = -1.0
 		elif vals.has("right"): steer = 1.0
 		return
+
+	# Interactive draggable slider hit test first
+	for sid in sliders:
+		var sr: Rect2 = sliders[sid].rect
+		if sr.grow(10.0).has_point(p):
+			active_slider = sid
+			active_slider_id = id
+			_apply_slider(sid, p.x)
+			return
 
 	for key in actions:
 		if actions[key].has_point(p):
@@ -462,6 +590,9 @@ func pointer(id: int, p: Vector2, down: bool) -> void:
 		nitro_held = true
 
 func drag(id: int, p: Vector2) -> void:
+	if id == active_slider_id and not active_slider.is_empty():
+		_apply_slider(active_slider, p.x)
+		return
 	if id == garage_drag_id and page == "garage":
 		game.orbit_angle -= (p.x - garage_drag_x) * 0.0085
 		garage_drag_x = p.x
@@ -476,8 +607,10 @@ func drag(id: int, p: Vector2) -> void:
 		wheel_drag = clampf(wheel_drag, -1.25, 1.25)
 		steer = wheel_drag / 1.25
 
-func panel(box: Rect2, bg: Color, radius := 12, border := Color.TRANSPARENT) -> void:
+func panel(box: Rect2, bg: Color, radius := 12, border := Color.TRANSPARENT, gloss := false) -> void:
 	var key := "%s|%d|%s" % [bg, radius, border]
+	if styles.size() > 160:
+		styles.clear()
 	if not styles.has(key):
 		var st := StyleBoxFlat.new()
 		st.bg_color = bg
@@ -486,6 +619,8 @@ func panel(box: Rect2, bg: Color, radius := 12, border := Color.TRANSPARENT) -> 
 		st.set_border_width_all(1 if border.a > 0.0 else 0)
 		styles[key] = st
 	draw_style_box(styles[key], box)
+	if gloss and box.size.x > 40.0 and box.size.y > 26.0:
+		line(Vector2(box.position.x + radius, box.position.y + 1.5), Vector2(box.end.x - radius, box.position.y + 1.5), SPECULAR, 1.0)
 
 func label(msg: String, x: float, y: float, sz: int, col := WHITE, bold := false, align := 0.0) -> void:
 	var font: Font = TITLE if bold else TYPE
@@ -499,17 +634,19 @@ func poly(verts: PackedVector2Array, col: Color) -> void:
 	draw_colored_polygon(verts, col)
 
 func star_shape(center: Vector2, r: float, filled: bool, fill_col := LIME) -> void:
+	var fc := _cb(fill_col)
 	var pts := PackedVector2Array()
 	for i in 10:
 		var a := -PI * 0.5 + float(i) * TAU / 10.0
 		var rr := r if i % 2 == 0 else r * 0.44
 		pts.append(center + Vector2(cos(a), sin(a)) * rr)
-	draw_colored_polygon(pts, fill_col if filled else Color("3a4756"))
+	draw_colored_polygon(pts, fc if filled else Color("3a4756"))
 
 func _draw() -> void:
 	if not game:
 		return
 	actions.clear()
+	sliders.clear()
 	if page == "" and game.cam_mode == 1:
 		dash()
 	if page != "":
@@ -517,124 +654,181 @@ func _draw() -> void:
 	else:
 		driving()
 	if page == "" and game.cam_flash > 0.02 and not game.reduce_flash:
-		draw_rect(Rect2(0, 0, w, h), Color(1.0, 0.99, 0.92, game.cam_flash * 0.55))
+		draw_rect(Rect2(0, 0, w, h), Color(1.0, 0.99, 0.92, game.cam_flash * 0.52))
 	if Time.get_ticks_msec() < pop_until and page == "":
 		var frac := clampf(float(pop_until - Time.get_ticks_msec()) / 1450.0, 0.0, 1.0)
 		var py := h * 0.25 - (1.0 - frac) * 18.0
-		panel(Rect2(w * 0.5 - 175, py - 24, 350, 44), Color(INK.r, INK.g, INK.b, 0.88 * frac), 22, Color(pop_col.r, pop_col.g, pop_col.b, frac))
+		panel(Rect2(w * 0.5 - 180, py - 24, 360, 44), Color(INK.r, INK.g, INK.b, 0.90 * frac), 22, Color(pop_col.r, pop_col.g, pop_col.b, frac), true)
 		label(pop_msg, w * 0.5, py + 6, 19, Color(pop_col.r, pop_col.g, pop_col.b, frac), true, 0.5)
 	if Time.get_ticks_msec() < toast_until:
-		panel(Rect2(w * 0.5 - 170, 114, 340, 38), Color(INK.r, INK.g, INK.b, 0.90), 19, RIM)
-		label(toast, w * 0.5, 140, 16, LIME, true, 0.5)
+		var ty := 194.0 if (game.in_city and page == "") else (142.0 if game.show_fps else 114.0)
+		panel(Rect2(w * 0.5 - 175, ty, 350, 38), Color(INK.r, INK.g, INK.b, 0.92), 19, RIM, true)
+		label(toast, w * 0.5, ty + 26, 16, _cb(LIME), true, 0.5)
 
 func driving() -> void:
 	var kmh := absf(sim.speed) * 3.6
 	var lh: bool = bool(game.left_handed)
+	var accent := _cb(LIME)
+	var alert_c := _cb(ALERT)
 
-	# Speed lines + subtle cyan slipstream wind lines!
-	if kmh > 125.0 or sim.slipstream > 0.25:
-		var str_v := maxf(clampf((kmh - 125.0) / 70.0, 0.0, 1.0), sim.slipstream * 0.72)
-		var sc: Color = CYAN if (sim.slipstream > 0.35 and kmh <= 150.0) else WHITE
-		for i in 12:
-			var ang := float(i) * TAU / 12.0 + sin(game.time_sec * 16.0 + i) * 0.08
+	# Soft cinematic edge vignette at high speed
+	if kmh > 110.0:
+		var va := clampf((kmh - 110.0) / 95.0, 0.0, 1.0) * 0.24
+		draw_rect(Rect2(0, 0, 36, h), Color(0, 0, 0, va))
+		draw_rect(Rect2(w - 36, 0, 36, h), Color(0, 0, 0, va))
+
+	# Speed lines + cyan slipstream / lime-gold nitro streaks
+	if kmh > 125.0 or sim.slipstream > 0.25 or sim.nitro_active:
+		var str_v := maxf(clampf((kmh - 125.0) / 70.0, 0.0, 1.0), maxf(sim.slipstream * 0.72, 0.85 if sim.nitro_active else 0.0))
+		var sc: Color = accent if sim.nitro_active else (CYAN if (sim.slipstream > 0.35 and kmh <= 150.0) else WHITE)
+		for i in 14:
+			var ang := float(i) * TAU / 14.0 + sin(game.time_sec * 16.0 + i) * 0.07
 			var dir := Vector2(cos(ang), sin(ang))
 			var center := Vector2(w * 0.5, h * 0.5)
-			var r0 := minf(w, h) * 0.52
+			var r0 := minf(w, h) * 0.50
 			var r1 := maxf(w, h) * 0.72
-			line(center + dir * r0, center + dir * r1, Color(sc.r, sc.g, sc.b, 0.16 * str_v), 2.0)
+			line(center + dir * r0, center + dir * r1, Color(sc.r, sc.g, sc.b, 0.17 * str_v), 2.0)
 
 	# Pursuit flashing red/blue edge alert
 	if sim.mode == Drive.PURSUIT:
 		var prox := clampf(1.0 - sim.police_gap / 36.0, 0.0, 1.0)
 		if prox > 0.08:
 			var flash := sin(game.time_sec * 14.0)
-			var pcol := Color(1.0, 0.12, 0.18, prox * 0.24) if flash > 0.0 else Color(0.12, 0.45, 1.0, prox * 0.24)
-			draw_rect(Rect2(0, 0, 22, h), pcol)
-			draw_rect(Rect2(w - 22, 0, 22, h), pcol)
+			var pcol := Color(alert_c.r, alert_c.g, alert_c.b, prox * 0.26) if flash > 0.0 else Color(0.12, 0.45, 1.0, prox * 0.26)
+			draw_rect(Rect2(0, 0, 24, h), pcol)
+			draw_rect(Rect2(w - 24, 0, 24, h), pcol)
 
 	if sim.impact > 0.60:
-		draw_rect(Rect2(0, 0, w, h), Color(1.0, 0.14, 0.04, (sim.impact - 0.60) * 0.52))
+		draw_rect(Rect2(0, 0, w, h), Color(1.0, 0.14, 0.04, (sim.impact - 0.60) * 0.48))
 
-	# Mission card top-left
-	var goal := sim.goal_distance()
-	var title: String = Drive.MODES[sim.mode][0].to_upper()
-	var sub: String = Drive.MODES[sim.mode][1]
-	var remaining := "%d M" % maxi(0, ceili(goal - sim.s))
-	match sim.mode:
-		Drive.CLOCK: sub = "%.1f s left" % maxf(0.0, 29.0 - sim.elapsed)
-		Drive.ECO: sub = "Fuel %d%%  •  Coast to save" % int(sim.fuel * 100)
-		Drive.SPEED: sub = "130 km/h   %.1f / 7 s" % sim.streak
-		Drive.PURSUIT: sub = "Patrol  %d m behind" % int(sim.police_gap)
-		Drive.TAXI: sub = "Comfort %d%%  •  Smooth ride" % int(sim.comfort)
-		Drive.TRUCK: sub = "Cargo %d%%  •  Stay steady" % int(sim.cargo_hp)
-		Drive.CITY:
-			var inter := sim.next_intersection_ahead()
-			if not inter.is_empty() and float(inter.dist) < 120.0:
-				var st_name: String = ["GREEN LIGHT", "SLOW / AMBER", "RED LIGHT — STOP"][int(inter.state)]
-				sub = "%s  (%d m)" % [st_name, int(inter.dist)]
-			elif sim.red_violations > 0:
-				sub = "Violations: %d" % sim.red_violations
-		Drive.PARK:
-			if sim.s > goal - 28.0:
-				parking_guide()
-				if absf(sim.s - goal) < 1.55 and absf(sim.x - sim.park_target_x()) < 0.62:
-					sub = "Aligned — STOP now!"
-				elif sim.s > goal + 1.55:
-					sub = "Overshot — shift to R"
-				else:
-					sub = "Ease into the bay"
-				remaining = "%+.1f M" % (goal - sim.s)
-		Drive.FREE:
-			remaining = Drive.BIOMES[sim.biome].name.to_upper()
-		Drive.DUEL:
-			sub = "Driver %d   •   %.2f s" % [2 if game.first_time > 0.0 else 1, sim.elapsed]
+	# Mission card top-left (supports both Highway Rail & 2D City Grid missions!)
+	var in_c: bool = bool(game.in_city)
+	var cs: CitySim = game.city_sim
+	var slot_i := clampi(int(game.active_slot), 0, MISSION_CATALOG.size() - 1)
+	var title: String = str(MISSION_CATALOG[slot_i][0]).to_upper()
+	var sub: String = str(MISSION_CATALOG[slot_i][1])
+	var remaining := ""
+	var prog := 0.0
+	if in_c:
+		var nj := cs.next_junction()
+		if cs.mode == CitySim.M_PARK:
+			remaining = "%.1f M" % float(nj.dist)
+			prog = clampf(1.0 - float(nj.dist) / 60.0, 0.05, 1.0)
+			if cs.park_aligned:
+				sub = "ALIGNED — SHIFT TO P!"
+			elif cs.park_requires_rev and not cs.park_reversed:
+				sub = "Pass bay, shift R & BACK IN"
+			else:
+				sub = "Ease into glowing bay"
+		elif cs.mode == CitySim.M_DRIFT:
+			remaining = "%d / %d M" % [roundi(cs.drift_total), roundi(cs.drift_target)]
+			prog = clampf(cs.drift_total / maxf(1.0, cs.drift_target), 0.05, 1.0)
+			sub = "Drift %d m chain!" % roundi(cs.drift_chain) if cs.drift_chain > 2.0 else "Hold HB + turn at junctions"
+		elif cs.mode == CitySim.M_FREE_CITY:
+			remaining = Drive.BIOMES[cs.biome].name.to_upper()
+			prog = 1.0
+			sub = "Open 2D city grid"
+		else:
+			remaining = "%d / %d" % [cs.completed_turns, cs.target_turns]
+			prog = clampf(float(cs.completed_turns) / maxf(1.0, float(cs.target_turns)), 0.05, 1.0)
+			if cs.mode == CitySim.M_BROKEN_BRAKE:
+				sub = "NO BRAKES! Shift N & steer"
+			elif cs.mode == CitySim.M_FUEL:
+				sub = "Fuel %d%% • Coast in N" % int(cs.fuel * 100)
+			elif cs.mode == CitySim.M_VIP:
+				sub = "Comfort %d%% • Smooth turns" % int(cs.comfort)
+			elif cs.mode == CitySim.M_HEAVY:
+				sub = "Cargo %d%% • Wide turns" % int(cs.cargo_hp)
+			elif cs.mode == CitySim.M_PURSUIT:
+				sub = "Patrol %d m • Make sharp turns!" % int(cs.police_gap)
+			else:
+				sub = "%d Perfect • %d Red viol." % [cs.perfect_turns, cs.red_violations]
+		if cs.impact > 0.0:
+			sub = "Impact! Condition %d%%" % cs.condition
+	else:
+		var goal := sim.goal_distance()
+		remaining = "%d M" % maxi(0, ceili(goal - sim.s))
+		prog = minf(1.0, sim.s / maxf(1.0, goal)) if goal > 0.0 else 1.0
+		match sim.mode:
+			Drive.CLOCK: sub = "%.1f s left" % maxf(0.0, 29.0 - sim.elapsed)
+			Drive.SPEED: sub = "130 km/h   %.1f / 7 s" % sim.streak
+			Drive.FREE: remaining = Drive.BIOMES[sim.biome].name.to_upper()
+			Drive.DUEL: sub = "Driver %d • %s" % [2 if game.first_time > 0.0 else 1, "Beat P1 ghost!" if game.first_time > 0.0 else "%.2f s" % sim.elapsed]
+		if sim.impact > 0.0:
+			sub = "Impact!  Condition %d%%" % sim.condition
 
-	if sim.impact > 0.0:
-		sub = "Impact!  Condition %d%%" % sim.condition
-
-	var route := Rect2(PAD, 22, 338, 86)
+	var route := Rect2(PAD, 22, 344, 86)
 	actions["routes"] = route
-	panel(route, GLASS, 14, RIM)
-	panel(Rect2(PAD + 12, 36, 48, 48), LIME, 10)
+	panel(route, GLASS, 14, RIM, true)
+	panel(Rect2(PAD + 12, 36, 48, 48), accent, 10)
 	var flag := Vector2(PAD + 26, 49)
 	line(flag, flag + Vector2(0, 24), INK, 2.5)
 	for i in 4:
 		for j in 3:
 			if (i + j) % 2 == 0:
 				draw_rect(Rect2(flag.x + i * 5, flag.y + j * 5, 5, 5), INK)
-	label(title, PAD + 74, 58, 28, WHITE, true)
-	label(remaining, PAD + 320, 56, 17, LIME, true, 1.0)
-	label(sub, PAD + 74, 83, 15, MUTED)
-	panel(Rect2(PAD + 12, 96, 312, 4), Color("334155"), 2)
-	var prog := minf(1.0, sim.s / maxf(1.0, goal)) if goal > 0.0 else 1.0
-	panel(Rect2(PAD + 12, 96, maxf(12.0, 312.0 * prog), 4), LIME, 2)
+	label(title, PAD + 74, 58, 26, WHITE, true)
+	label(remaining, PAD + 326, 56, 17, accent, true, 1.0)
+	label(sub, PAD + 74, 83, 13, MUTED)
+	panel(Rect2(PAD + 12, 96, 318, 4), Color("334155"), 2)
+	panel(Rect2(PAD + 12, 96, maxf(12.0, 318.0 * prog), 4), accent, 2)
 
-	# Contextual top-left status badges (Traffic light / Fuel / Comfort / Cargo / Slipstream)
 	var badge_y := 120.0
-	if sim.has_intersections():
+	if in_c:
+		var nj2 := cs.next_junction()
+		if cs.mode != CitySim.M_PARK and cs.mode != CitySim.M_FREE_CITY and float(nj2.dist) < 95.0:
+			var turn_v: int = int(nj2.turn)
+			var st2: int = int(nj2.state)
+			var bcol := _cb(Color("22c55e")) if st2 == 0 else (AMBER if st2 == 1 else _cb(ALERT))
+			var sig_match := (turn_v == 0) or (cs.signal_dir == turn_v)
+			# Prominent Dr. Driving-style Junction Turn Banner!
+			var tb := Rect2(w * 0.5 - 122, 136 if game.show_fps else 108, 244, 48)
+			panel(tb, Color(INK.r, INK.g, INK.b, 0.90), 16, bcol, true)
+			label("%s  •  %d M" % [str(nj2.label), roundi(float(nj2.dist))], tb.get_center().x, tb.position.y + 24, 20, bcol, true, 0.5)
+			var hint_t: String = "BLINKER ON ✓" if (sig_match and turn_v != 0) else ("USE %s BLINKER" % ("◄" if turn_v < 0 else "►") if turn_v != 0 else str(["GREEN", "AMBER", "RED — STOP"][st2]))
+			label(hint_t, tb.get_center().x, tb.position.y + 41, 10, accent if (sig_match and turn_v != 0) else (AMBER if st2 == 1 else (alert_c if st2 == 2 else MUTED)), true, 0.5)
+		if cs.drift_active:
+			_mini_bar(Rect2(PAD, badge_y, 240, 28), "DRIFT %dM" % roundi(cs.drift_chain), clampf(cs.drift_chain / 45.0, 0.1, 1.0), CYAN)
+			badge_y += 36.0
+		if cs.brake_failed:
+			panel(Rect2(PAD, badge_y, 240, 28), Color("dc2626ea"), 14, AMBER, true)
+			label("BRAKE FAILURE • SHIFT N", PAD + 14, badge_y + 19, 12, WHITE, true)
+			badge_y += 36.0
+		if not cs.sub_kind.is_empty() and not cs.sub_done:
+			var slbl := "BLINKER" if cs.sub_kind == "signal" else ("DRIFT %dM" % roundi(cs.sub_goal) if cs.sub_kind == "drift" else "LANE %dM" % roundi(cs.sub_goal))
+			_mini_bar(Rect2(PAD, badge_y, 240, 28), slbl, cs.sub_prog / maxf(1.0, cs.sub_goal), AMBER)
+			badge_y += 36.0
+	elif sim.has_intersections():
 		var inter := sim.next_intersection_ahead()
 		if not inter.is_empty() and float(inter.dist) < 110.0:
 			var st: int = int(inter.state)
-			var lbox := Rect2(PAD, badge_y, 96, 34)
-			panel(lbox, GLASS, 17, RIM)
+			var lbox := Rect2(PAD, badge_y, 118, 34)
+			panel(lbox, GLASS, 17, RIM, true)
 			for c_i in 3:
 				var cx := lbox.position.x + 22 + c_i * 26
 				var on := (c_i == 0 and st == 2) or (c_i == 1 and st == 1) or (c_i == 2 and st == 0)
-				var base: Color = [ALERT, AMBER, Color("22c55e")][c_i]
+				var base: Color = [_cb(ALERT), AMBER, _cb(Color("22c55e"))][c_i]
 				draw_circle(Vector2(cx, lbox.get_center().y), 7.5, base if on else Color("28303b"), true, -1, true)
+			label(["GO", "AM", "RD"][st], lbox.end.x - 12, badge_y + 22, 11, WHITE, true, 1.0)
 			badge_y += 42.0
 
 	if sim.mode == Drive.ECO and game.cam_mode != 1:
-		_mini_bar(Rect2(PAD, badge_y, 196, 28), "FUEL", sim.fuel, LIME if sim.fuel > 0.25 else ALERT)
+		_mini_bar(Rect2(PAD, badge_y, 206, 28), "FUEL", sim.fuel, accent if sim.fuel > 0.25 else alert_c)
 		badge_y += 36.0
 	elif sim.mode == Drive.TAXI:
-		_mini_bar(Rect2(PAD, badge_y, 206, 28), "COMFORT", sim.comfort * 0.01, CYAN if sim.comfort > 50.0 else ALERT)
+		_mini_bar(Rect2(PAD, badge_y, 206, 28), "COMFORT", sim.comfort * 0.01, CYAN if sim.comfort > 50.0 else alert_c)
 		badge_y += 36.0
 	elif sim.mode == Drive.TRUCK:
-		_mini_bar(Rect2(PAD, badge_y, 206, 28), "CARGO", sim.cargo_hp * 0.01, AMBER if sim.cargo_hp > 45.0 else ALERT)
+		_mini_bar(Rect2(PAD, badge_y, 206, 28), "CARGO", sim.cargo_hp * 0.01, AMBER if sim.cargo_hp > 45.0 else alert_c)
 		badge_y += 36.0
 	if sim.slipstream > 0.08:
 		_mini_bar(Rect2(PAD, badge_y, 206, 28), "DRAFT", sim.slipstream, CYAN)
+		badge_y += 36.0
+
+	# Visual audio-cue caption badge for hearing accessibility!
+	if Time.get_ticks_msec() < int(game.sound_cue_until) and not str(game.sound_cue).is_empty():
+		panel(Rect2(PAD, badge_y, 178, 28), Color(INK.r, INK.g, INK.b, 0.88), 14, AMBER)
+		label("♪ " + str(game.sound_cue), PAD + 12, badge_y + 19, 12, AMBER, true)
 
 	# Live panoramic rear-view mirror
 	var mirror_box := Rect2(w * 0.5 - 182, 22, 364, 76)
@@ -646,10 +840,9 @@ func driving() -> void:
 			panel(wing.grow(5), INK, 14, RIM)
 			mirror_region(wing, 0.72 if k < 0 else 0.0, 0.28)
 
-	# Optional FPS & frame-time diagnostic pill
 	if game.show_fps:
-		panel(Rect2(w * 0.5 - 78, 108, 156, 24), Color(INK.r, INK.g, INK.b, 0.78), 12, RIM)
-		label("%d FPS • %.1fms" % [roundi(game.fps_smooth), game.frame_ms_smooth], w * 0.5, 125, 12, LIME, true, 0.5)
+		panel(Rect2(w * 0.5 - 82, 108, 164, 24), Color(INK.r, INK.g, INK.b, 0.82), 12, RIM)
+		label("%d FPS • %.1fms" % [roundi(game.fps_smooth), game.frame_ms_smooth], w * 0.5, 125, 12, accent, true, 0.5)
 
 	# Top-right circular buttons: Pause, Camera, Headlights
 	var top_btns := [["pause", 0], ["camera", 1], ["lights", 2]]
@@ -657,7 +850,7 @@ func driving() -> void:
 		var p := Vector2(w - PAD - 30 - pair[1] * 72, 54)
 		actions[pair[0]] = Rect2(p - Vector2(32, 32), Vector2(64, 64))
 		draw_circle(p, 29, GLASS, true, -1, true)
-		draw_circle(p, 29, LIME if (pair[0] == "lights" and sim.headlights) else RIM, false, 1.5, true)
+		draw_circle(p, 29, accent if (pair[0] == "lights" and sim.headlights) else RIM, false, 1.5, true)
 		if pair[0] == "pause":
 			for j in [-1, 1]:
 				panel(Rect2(p.x + 6 * j - 3.2, p.y - 10, 6.4, 20), WHITE, 2)
@@ -665,16 +858,17 @@ func driving() -> void:
 			panel(Rect2(p.x - 13, p.y - 8, 26, 17), WHITE, 4)
 			panel(Rect2(p.x - 6, p.y - 12, 12, 6), WHITE, 2)
 			draw_circle(p + Vector2(0, 1), 6, INK, true, -1, true)
-			draw_circle(p + Vector2(0, 1), 3.6, LIME if game.cam_mode == 1 else WHITE, true, -1, true)
+			draw_circle(p + Vector2(0, 1), 3.6, accent if game.cam_mode == 1 else WHITE, true, -1, true)
 		else:
-			draw_circle(p + Vector2(-4, 0), 8, LIME if sim.headlights else MUTED, true, -1, true)
+			draw_circle(p + Vector2(-4, 0), 8, accent if sim.headlights else MUTED, true, -1, true)
 			for j in [-1, 0, 1]:
-				line(p + Vector2(6, j * 5), p + Vector2(14, j * 6), LIME if sim.headlights else MUTED, 2.0)
+				line(p + Vector2(6, j * 5), p + Vector2(14, j * 6), accent if sim.headlights else MUTED, 2.0)
 
-	# Consistent crisp live GPS radar top-right beneath Pause/Cam/Lights in ALL views!
-	draw_minimap(Rect2(w - PAD - 124, 98, 124, 152))
+	if game.in_city:
+		draw_city_minimap(Rect2(w - PAD - 144, 98, 144, 156))
+	else:
+		draw_minimap(Rect2(w - PAD - 128, 98, 128, 154))
 
-	# Steering controls (Wheel / Buttons / Tilt)
 	if game.control_mode == 0:
 		steering_wheel()
 	elif game.control_mode == 1:
@@ -682,96 +876,179 @@ func driving() -> void:
 	else:
 		tilt_badge()
 
-	# Turn signals & Horn tucked next to steering side
 	var util_y := h - 78.0
 	var util_x := (w - 462.0) if lh else (290.0 if game.control_mode == 0 else 282.0)
 	var blink := sin(game.time_sec * 8.5) > 0.0
 	for pair in [["sig_l", "◄", sim.signal_dir < 0 and blink], ["horn", "H", false], ["sig_r", "►", sim.signal_dir > 0 and blink]]:
 		var ub := Rect2(util_x, util_y, 50, 48)
 		actions[pair[0]] = ub
-		panel(ub, _ca(AMBER if pair[2] else GLASS), 14, _ca(RIM))
+		panel(ub, _ca(AMBER if pair[2] else GLASS), 14, _ca(RIM), true)
 		label(pair[1], ub.get_center().x, ub.get_center().y + 7, 19, _ca(INK if pair[2] else WHITE), true, 0.5)
 		util_x += 58.0
 
-	# Pedals, Shifter, Handbrake, Nitro, Manual Paddles
 	pedal(pedal_b, brake, false)
 	pedal(pedal_a, gas, true)
 
 	actions["hbrake"] = btn_hbrake
-	panel(btn_hbrake, _ca(ALERT if hbrake else GLASS), 14, _ca(ALERT if hbrake else RIM))
+	panel(btn_hbrake, _ca(alert_c if hbrake else GLASS), 14, _ca(alert_c if hbrake else RIM), true)
 	label("HB", btn_hbrake.get_center().x, btn_hbrake.get_center().y + 7, 19, _ca(WHITE), true, 0.5)
 
 	if not bool(sim.vspec().truck) and sim.mode not in [Drive.PARK, Drive.ECO, Drive.TAXI]:
 		actions["nitro"] = btn_nitro
-		panel(btn_nitro, _ca(LIME if sim.nitro_active else GLASS), 14, _ca(LIME if sim.nitro > 0.15 else RIM))
-		panel(Rect2(btn_nitro.position.x + 10, btn_nitro.end.y - 11, (btn_nitro.size.x - 20) * sim.nitro, 5), _ca(INK if sim.nitro_active else LIME), 2)
+		panel(btn_nitro, _ca(accent if sim.nitro_active else GLASS), 14, _ca(accent if sim.nitro > 0.15 else RIM), true)
+		panel(Rect2(btn_nitro.position.x + 10, btn_nitro.end.y - 11, (btn_nitro.size.x - 20) * sim.nitro, 5), _ca(INK if sim.nitro_active else accent), 2)
 		label("NITRO", btn_nitro.get_center().x, btn_nitro.get_center().y + 4, 17, _ca(INK if sim.nitro_active else WHITE), true, 0.5)
 
 	var shift_x := 268.0 if lh else (w - 332.0)
-	var shift := Rect2(shift_x, h - 122, 64, 92)
-	actions["shift"] = shift
-	panel(shift, _ca(GLASS), 20, _ca(RIM))
-	for j in 2:
-		var active := sim.reverse == (j == 1)
-		if active:
-			panel(Rect2(shift.position + Vector2(6, 6 + j * 40), Vector2(52, 39)), _ca(LIME), 14)
-		label("D" if j == 0 else "R", shift.get_center().x, h - 89 + j * 40, 24, _ca(INK if active else MUTED), true, 0.5)
+	if game.in_city:
+		# Authentic 4-position Dr. Driving-style P / R / N / D vertical automotive shifter!
+		var p_box := Rect2(shift_x, h - 194, 62, 168)
+		panel(p_box, _ca(GLASS), 18, _ca(accent if game.city_sim.park_aligned else RIM), true)
+		var labels_prnd := ["P", "R", "N", "D"]
+		for j in 4:
+			var g_rect := Rect2(p_box.position + Vector2(6, 6 + j * 39), Vector2(50, 36))
+			actions["prnd_" + str(j)] = g_rect
+			var active: bool = int(game.city_sim.gear_mode) == j
+			var hi := AMBER if (j == 0 and game.city_sim.park_aligned) else (accent if active else Color.TRANSPARENT)
+			if active or (j == 0 and game.city_sim.park_aligned):
+				panel(g_rect, _ca(hi), 11)
+			label(labels_prnd[j], g_rect.get_center().x, g_rect.get_center().y + 7, 19, _ca(INK if (active or (j == 0 and game.city_sim.park_aligned)) else MUTED), true, 0.5)
+		actions["shift"] = p_box
+	else:
+		var shift := Rect2(shift_x, h - 122, 64, 92)
+		actions["shift"] = shift
+		panel(shift, _ca(GLASS), 20, _ca(RIM), true)
+		for j in 2:
+			var active := sim.reverse == (j == 1)
+			if active:
+				panel(Rect2(shift.position + Vector2(6, 6 + j * 40), Vector2(52, 39)), _ca(accent), 14)
+			label("D" if j == 0 else "R", shift.get_center().x, h - 89 + j * 40, 24, _ca(INK if active else MUTED), true, 0.5)
 
 	if sim.manual_gear:
 		var gm_box := Rect2(shift_x, h - 222, 64, 42)
 		var gp_box := Rect2(shift_x, h - 174, 64, 42)
 		actions["gear_up"] = gm_box
 		actions["gear_down"] = gp_box
-		panel(gm_box, _ca(GLASS), 12, _ca(CYAN))
-		panel(gp_box, _ca(GLASS), 12, _ca(RIM))
+		panel(gm_box, _ca(GLASS), 12, _ca(CYAN), true)
+		panel(gp_box, _ca(GLASS), 12, _ca(RIM), true)
 		label("+", gm_box.get_center().x, gm_box.get_center().y + 8, 24, _ca(CYAN), true, 0.5)
 		label("−", gp_box.get_center().x, gp_box.get_center().y + 8, 24, _ca(WHITE), true, 0.5)
 
-	# Speedometer ONLY outside Cockpit
 	if game.cam_mode != 1:
 		speed_panel()
 
-	# First-run gentle micro-hints that dismiss forever once tried
+	# First-run micro-hints (BOOST! stays clear of the right wing mirror in Cockpit cam!)
 	if sim.elapsed < 12.0 and game.countdown <= 0.0:
 		if not game.hints_done.get("gas", false):
-			label("HOLD GAS", pedal_a.get_center().x, pedal_a.position.y - 12, 13, LIME, true, 0.5)
+			label("HOLD GAS", pedal_a.get_center().x, pedal_a.position.y - 12, 13, accent, true, 0.5)
 		elif not game.hints_done.get("steer", false):
-			label("DRAG WHEEL" if game.control_mode == 0 else "STEER", wheel.x, wheel.y - 126, 13, LIME, true, 0.5)
+			label("DRAG WHEEL" if game.control_mode == 0 else "STEER", wheel.x, wheel.y - 126, 13, accent, true, 0.5)
 		elif not game.hints_done.get("nitro", false) and actions.has("nitro") and sim.speed > 18.0:
-			label("BOOST!", btn_nitro.get_center().x, btn_nitro.position.y - 10, 13, CYAN, true, 0.5)
+			if game.cam_mode != 1:
+				label("BOOST!", btn_nitro.get_center().x, btn_nitro.position.y - 10, 13, CYAN, true, 0.5)
+			else:
+				label("NITRO READY", w * 0.5, h * 0.56 - 24, 13, CYAN, true, 0.5)
 		elif not game.hints_done.get("cam", false) and sim.elapsed > 4.0:
-			label("CAM", w - PAD - 102, 102, 11, MUTED, true, 0.5)
+			label("CAM", w - PAD - 102, 102, 12, MUTED, true, 0.5)
 
-	# Resume countdown overlay
 	if game.countdown > 0.0:
 		var ci := int(ceilf(game.countdown / 0.55))
 		var txt := "GO!" if ci <= 0 else str(ci)
-		panel(Rect2(w * 0.5 - 88, h * 0.5 - 64, 176, 128), Color(INK.r, INK.g, INK.b, 0.85), 24, LIME)
-		label(txt, w * 0.5, h * 0.5 + 26, 72, LIME, true, 0.5)
+		panel(Rect2(w * 0.5 - 88, h * 0.5 - 64, 176, 128), Color(INK.r, INK.g, INK.b, 0.88), 24, accent, true)
+		label(txt, w * 0.5, h * 0.5 + 26, 72, accent, true, 0.5)
 
 func _mini_bar(box: Rect2, title: String, frac: float, col: Color) -> void:
-	panel(box, GLASS, 14, RIM)
-	label(title, box.position.x + 12, box.position.y + 19, 12, col, true)
-	var bx := box.position.x + 74
-	var bw := box.size.x - 86
+	panel(box, GLASS, 14, RIM, true)
+	label(title, box.position.x + 13, box.position.y + 19, 11, col, true)
+	var bx := box.position.x + 96
+	var bw := box.size.x - 108
 	panel(Rect2(bx, box.position.y + 9, bw, 10), Color("334155"), 5)
 	panel(Rect2(bx, box.position.y + 9, maxf(4.0, bw * clampf(frac, 0.0, 1.0)), 10), col, 5)
 
+func draw_city_minimap(box: Rect2) -> void:
+	# Real 2D City Grid Radar showing surrounding 72m avenues, neon route path, traffic, barricades & P bay!
+	panel(box, Color(INK.r, INK.g, INK.b, 0.86), 14, RIM, true)
+	label("CITY GPS", box.position.x + 11, box.position.y + 18, 10, CYAN, true)
+	var cs: CitySim = game.city_sim
+	var center := Vector2(box.get_center().x, box.position.y + 88.0)
+	var sc := 0.82 # pixels per meter (~150m visible span)
+	var accent := _cb(LIME)
+	var cell_x := int(roundf(cs.wx / CitySim.GRID))
+	var cell_z := int(roundf(cs.wz / CitySim.GRID))
+
+	# Draw grid streets
+	for g_off in range(-2, 3):
+		var rx := center.x + (float(cell_x + g_off) * CitySim.GRID - cs.wx) * sc
+		if rx > box.position.x + 6 and rx < box.end.x - 6:
+			line(Vector2(rx, box.position.y + 22), Vector2(rx, box.end.y - 8), Color("334155"), 9.0)
+		var rz := center.y + (float(cell_z + g_off) * CitySim.GRID - cs.wz) * sc
+		if rz > box.position.y + 24 and rz < box.end.y - 8:
+			line(Vector2(box.position.x + 6, rz), Vector2(box.end.x - 6, rz), Color("334155"), 9.0)
+
+	# Glowing neon route line across upcoming junctions!
+	if not cs.route_nodes.is_empty() and cs.route_idx < cs.route_nodes.size():
+		var pts := [center]
+		for k in range(cs.route_idx, mini(cs.route_nodes.size(), cs.route_idx + 3)):
+			var nd: Vector2i = cs.route_nodes[k]
+			var px := clampf(center.x + (float(nd.x) * CitySim.GRID - cs.wx) * sc, box.position.x + 8, box.end.x - 8)
+			var pz := clampf(center.y + (float(nd.y) * CitySim.GRID - cs.wz) * sc, box.position.y + 24, box.end.y - 10)
+			pts.append(Vector2(px, pz))
+		for k in pts.size() - 1:
+			line(pts[k], pts[k + 1], accent, 2.8)
+		# Next junction traffic light dot
+		var nj := cs.next_junction()
+		var lc := _cb(Color("22c55e")) if int(nj.state) == 0 else (AMBER if int(nj.state) == 1 else _cb(ALERT))
+		if pts.size() > 1:
+			draw_circle(pts[1], 4.5, lc, true, -1, true)
+
+	# Construction barricades (amber squares)
+	for b in cs.barricades:
+		var bx := center.x + (float(b.x) - cs.wx) * sc
+		var bz := center.y + (float(b.z) - cs.wz) * sc
+		if box.grow(-10).has_point(Vector2(bx, bz)):
+			draw_rect(Rect2(bx - 3, bz - 3, 6, 6), AMBER)
+
+	# Parking bay P marker
+	if cs.mode == CitySim.M_PARK:
+		var pbx := clampf(center.x + (cs.park_pos.x - cs.wx) * sc, box.position.x + 12, box.end.x - 12)
+		var pbz := clampf(center.y + (cs.park_pos.y - cs.wz) * sc, box.position.y + 26, box.end.y - 12)
+		draw_rect(Rect2(pbx - 6, pbz - 6, 12, 12), accent if cs.park_aligned else CYAN)
+
+	# City traffic cars
+	for tc in cs.traffic:
+		var tx := center.x + (float(tc.x) - cs.wx) * sc
+		var tz := center.y + (float(tc.z) - cs.wz) * sc
+		if box.grow(-10).has_point(Vector2(tx, tz)):
+			draw_circle(Vector2(tx, tz), 2.5, Color("f4c41c") if str(tc.kind) == "taxi" else Color("cbd5e1"), true, -1, true)
+
+	# Pursuit patrol pulsing X
+	if cs.mode == CitySim.M_PURSUIT:
+		var px := clampf(center.x + (cs.police_pos.x - cs.wx) * sc, box.position.x + 10, box.end.x - 10)
+		var pz := clampf(center.y + (cs.police_pos.y - cs.wz) * sc, box.position.y + 24, box.end.y - 10)
+		var pc := _cb(ALERT) if sin(game.time_sec * 16.0) > 0.0 else Color("3b82f6")
+		line(Vector2(px - 4, pz - 4), Vector2(px + 4, pz + 4), pc, 2.2)
+		line(Vector2(px + 4, pz - 4), Vector2(px - 4, pz + 4), pc, 2.2)
+
+	# Player rotated chevron heading arrow
+	draw_set_transform(center, cs.yaw)
+	poly([Vector2(0, -7), Vector2(-5.0, 5.5), Vector2(0, 2.5), Vector2(5.0, 5.5)], accent)
+	draw_set_transform(Vector2.ZERO)
+
 func draw_minimap(box: Rect2) -> void:
-	panel(box, Color(INK.r, INK.g, INK.b, 0.82), 14, RIM)
-	label("GPS", box.position.x + 10, box.position.y + 16, 10, CYAN, true)
+	panel(box, Color(INK.r, INK.g, INK.b, 0.84), 14, RIM, true)
+	label("GPS", box.position.x + 10, box.position.y + 17, 11, CYAN, true)
 	var cx := box.get_center().x
 	var py := box.end.y - 30.0
-	var scale_z := 1.05 # 1px ~ 1m ahead
+	var scale_z := 1.05
 	var scale_x := 4.4
 	var base_b := Drive.bend_for(sim.s, sim.biome)
+	var accent := _cb(LIME)
 
-	# Curved road ribbon ahead (-25m to +110m)
 	var last_pt := Vector2.ZERO
 	for k in range(-2, 12):
 		var ds := float(k) * 10.0
 		var rx := cx + (Drive.bend_for(sim.s + ds, sim.biome) - base_b) * 0.35
-		var ry := clampf(py - ds * scale_z, box.position.y + 20.0, box.end.y - 10.0)
+		var ry := clampf(py - ds * scale_z, box.position.y + 22.0, box.end.y - 10.0)
 		var pt := Vector2(rx, ry)
 		if k > -2:
 			line(last_pt, pt, Color("334155"), 32.0)
@@ -786,50 +1063,55 @@ func draw_minimap(box: Rect2) -> void:
 			var gx := cx + (Drive.bend_for(goal, sim.biome) - base_b) * 0.35
 			var gy := py - dg * scale_z
 			if sim.mode == Drive.PARK:
-				draw_rect(Rect2(gx + sim.park_target_x() * scale_x - 8, gy - 10, 16, 20), Color("c2ff4988"))
+				draw_rect(Rect2(gx + sim.park_target_x() * scale_x - 8, gy - 10, 16, 20), Color(accent.r, accent.g, accent.b, 0.55))
 			else:
-				line(Vector2(gx - 18, gy), Vector2(gx + 18, gy), LIME, 3.0)
+				line(Vector2(gx - 18, gy), Vector2(gx + 18, gy), accent, 3.0)
 
-	# Next intersection live signal dot
+	# Next intersection signal bar
 	if sim.has_intersections():
 		var inter := sim.next_intersection_ahead()
 		if not inter.is_empty() and float(inter.dist) < 115.0:
 			var iy := py - float(inter.dist) * scale_z
-			var st_col: Color = [Color("22c55e"), AMBER, ALERT][int(inter.state)]
+			var st_col: Color = [_cb(Color("22c55e")), AMBER, _cb(ALERT)][int(inter.state)]
 			line(Vector2(cx - 22, iy), Vector2(cx + 22, iy), st_col, 3.0)
 
-	# Speed cameras
+	# Shape-coded Speed cameras (triangle!) for colorblind clarity
 	if sim.mode in [Drive.SPEED, Drive.FREE, Drive.HIGHWAY]:
 		for cs in Drive.SPEED_CAMS:
 			var dc := float(cs) - sim.s
 			if dc > -5.0 and dc < 115.0:
 				var sx := cx + (Drive.bend_for(float(cs), sim.biome) - base_b) * 0.35 + 16.0
-				draw_circle(Vector2(sx, py - dc * scale_z), 3.2, AMBER, true, -1, true)
+				var sy := py - dc * scale_z
+				poly([Vector2(sx, sy - 5), Vector2(sx - 4.5, sy + 4), Vector2(sx + 4.5, sy + 4)], AMBER)
 
-	# Traffic cars
+	# Traffic cars (diamond = taxi, rect = regular car)
 	for car in sim.traffic:
 		var ds := float(car.s) - sim.s
 		if ds > -22.0 and ds < 110.0:
 			var tx := clampf(cx + float(car.x) * scale_x + (Drive.bend_for(float(car.s), sim.biome) - base_b) * 0.35, box.position.x + 12, box.end.x - 12)
-			var ty := clampf(py - ds * scale_z, box.position.y + 20, box.end.y - 10)
-			draw_rect(Rect2(tx - 3, ty - 4.5, 6, 9), Color("f4c41c") if str(car.kind) == "taxi" else Color("cbd5e1"))
+			var ty := clampf(py - ds * scale_z, box.position.y + 22, box.end.y - 10)
+			if str(car.kind) == "taxi":
+				poly([Vector2(tx, ty - 5), Vector2(tx + 4.5, ty), Vector2(tx, ty + 5), Vector2(tx - 4.5, ty)], Color("f4c41c"))
+			else:
+				draw_rect(Rect2(tx - 3, ty - 4.5, 6, 9), Color("cbd5e1"))
 
-	# Ghost rival dot
+	# Ghost rival ring
 	if game.ghost_car and game.ghost_car.visible:
 		var gs_d: float = -game.ghost_car.position.z - sim.s
 		if gs_d > -20.0 and gs_d < 110.0:
 			var g_dx: float = game.ghost_car.position.x - Drive.bend_for(-game.ghost_car.position.z, sim.biome)
-			draw_circle(Vector2(clampf(cx + g_dx * scale_x, box.position.x + 10, box.end.x - 10), clampf(py - gs_d * scale_z, box.position.y + 20, box.end.y - 10)), 4.0, CYAN, true, -1, true)
+			draw_circle(Vector2(clampf(cx + g_dx * scale_x, box.position.x + 10, box.end.x - 10), clampf(py - gs_d * scale_z, box.position.y + 22, box.end.y - 10)), 4.5, CYAN, false, 2.0, true)
 
-	# Pursuit patrol flashing dot
+	# Pursuit patrol pulsing X
 	if sim.mode == Drive.PURSUIT and sim.police_gap < 30.0:
-		var p_col := ALERT if sin(game.time_sec * 16.0) > 0.0 else Color("3b82f6")
-		draw_circle(Vector2(cx + sim.police_x * scale_x, clampf(py + sim.police_gap * scale_z, box.position.y + 20, box.end.y - 10)), 4.5, p_col, true, -1, true)
+		var p_col := _cb(ALERT) if sin(game.time_sec * 16.0) > 0.0 else Color("3b82f6")
+		var pc := Vector2(cx + sim.police_x * scale_x, clampf(py + sim.police_gap * scale_z, box.position.y + 22, box.end.y - 10))
+		line(pc + Vector2(-4.5, -4.5), pc + Vector2(4.5, 4.5), p_col, 2.5)
+		line(pc + Vector2(4.5, -4.5), pc + Vector2(-4.5, 4.5), p_col, 2.5)
 
-	# Player chevron arrow
+	# Player chevron
 	var px := clampf(cx + sim.x * scale_x, box.position.x + 14, box.end.x - 14)
-	var tip := Vector2(px, py - 7)
-	poly([tip, Vector2(px - 5.5, py + 5.5), Vector2(px, py + 2.5), Vector2(px + 5.5, py + 5.5)], LIME)
+	poly([Vector2(px, py - 7), Vector2(px - 5.5, py + 5.5), Vector2(px, py + 2.5), Vector2(px + 5.5, py + 5.5)], accent)
 
 func mirror_region(box: Rect2, start: float, fraction: float) -> void:
 	var tex: Texture2D = game.mirror.get_texture()
@@ -839,33 +1121,37 @@ func mirror_region(box: Rect2, start: float, fraction: float) -> void:
 	draw_texture_rect_region(tex, Rect2(box.position, Vector2(-box.size.x, box.size.y)), src)
 
 func parking_guide() -> void:
-	var box := Rect2(PAD, 124, 176, 192)
+	var box := Rect2(PAD, 124, 178, 196)
 	var center := box.get_center()
-	panel(box, GLASS, 16, RIM)
+	panel(box, GLASS, 16, RIM, true)
 	var goal := sim.goal_distance()
 	var tx := sim.park_target_x()
 	var d_long := absf(sim.s - goal)
 	var d_lat := absf(sim.x - tx)
-	var aligned := d_lat < 0.62 and d_long < 1.55 and absf(sim.yaw) < 0.22
+	var rev_ok := (not sim.park_requires_reverse()) or sim.park_reversed
+	var aligned := d_lat < 0.62 and d_long < 1.55 and absf(sim.yaw) < 0.22 and rev_ok
+	var accent := _cb(LIME)
 	var delta := clampf(sim.s - goal, -4.8, 4.8)
 	var spot := center + Vector2(46, delta * 11.0)
-	panel(Rect2(spot - Vector2(18, 40), Vector2(36, 80)), Color("c2ff4955") if aligned else Color("38bdf833"), 4, LIME if aligned else CYAN)
-	line(spot - Vector2(14, 0), spot + Vector2(14, 0), LIME if aligned else CYAN, 1.5)
+	panel(Rect2(spot - Vector2(18, 40), Vector2(36, 80)), Color(accent.r, accent.g, accent.b, 0.34) if aligned else Color("38bdf833"), 4, accent if aligned else CYAN)
+	line(spot - Vector2(14, 0), spot + Vector2(14, 0), accent if aligned else CYAN, 1.5)
 	draw_set_transform(center + Vector2(46 + (sim.x - tx) * 11.0, 0), sim.yaw)
 	panel(Rect2(-11, -24, 22, 48), WHITE, 5)
 	panel(Rect2(-9, -15, 18, 8), INK, 2)
 	panel(Rect2(-8, 8, 16, 6), INK, 2)
 	draw_set_transform(Vector2.ZERO)
-	label("OK!" if aligned else "%+.1fm" % (goal - sim.s), box.position.x + 14, box.end.y - 12, 16, LIME if aligned else MUTED, true)
+	var foot := "OK! STOP" if aligned else ("REV IN!" if (sim.park_requires_reverse() and not sim.park_reversed) else "%+.1fm" % (goal - sim.s))
+	label(foot, box.position.x + 14, box.end.y - 12, 15, accent if aligned else (AMBER if not rev_ok else MUTED), true)
 
 func steering_wheel() -> void:
+	var accent := _cb(LIME)
 	draw_set_transform(wheel, sim.steering * 1.22)
 	var o := Vector2.ZERO
 	draw_circle(o, 118, _ca(Color("03091242")), true, -1, true)
 	draw_arc(o, 107, 0, TAU, 48, _ca(Color("090c11")), 32, true)
 	draw_arc(o, 107, 0, TAU, 48, _ca(Color("343d48")), 25, true)
 	draw_arc(o, 106, 0, TAU, 48, _ca(Color("161d26")), 19, true)
-	draw_arc(o, 106, -PI * 0.5 - 0.07, -PI * 0.5 + 0.07, 8, _ca(LIME), 25, true)
+	draw_arc(o, 106, -PI * 0.5 - 0.07, -PI * 0.5 + 0.07, 8, _ca(accent), 25, true)
 	for k in [-1, 1]:
 		var a := Vector2(k * 106, -15)
 		line(Vector2(k * 24, 10), a, _ca(Color("080b0f")), 40)
@@ -879,32 +1165,34 @@ func steering_wheel() -> void:
 	draw_circle(o, 41, _ca(Color("2a333e")), true, -1, true)
 	draw_circle(o, 39, _ca(Color("151b23")), true, -1, true)
 	for k in [-1, 1]:
-		line(Vector2(k * 16, -6), Vector2(0, 8), _ca(LIME), 5)
+		line(Vector2(k * 16, -6), Vector2(0, 8), _ca(accent), 5)
 	draw_set_transform(Vector2.ZERO)
 
 func steer_arrows() -> void:
+	var accent := _cb(LIME)
 	for pair in [[btn_left, "◄", steer < -0.1], [btn_right, "►", steer > 0.1]]:
 		var b: Rect2 = pair[0]
-		panel(b, _ca(LIME if pair[2] else GLASS), 22, _ca(LIME if pair[2] else RIM))
+		panel(b, _ca(accent if pair[2] else GLASS), 22, _ca(accent if pair[2] else RIM), true)
 		label(pair[1], b.get_center().x, b.get_center().y + 18, 52, _ca(INK if pair[2] else WHITE), true, 0.5)
 
 func tilt_badge() -> void:
+	var accent := _cb(LIME)
 	var bx := w - PAD - 220.0 if bool(game.left_handed) else PAD
 	var b := Rect2(bx, h - 126, 220, 62)
-	panel(b, _ca(GLASS), 20, _ca(RIM))
+	panel(b, _ca(GLASS), 20, _ca(RIM), true)
 	label("TILT STEER", b.get_center().x, b.position.y + 23, 13, _ca(MUTED), true, 0.5)
 	var mid := b.get_center().x
 	panel(Rect2(mid - 80, b.position.y + 38, 160, 8), _ca(Color("334155")), 4)
-	draw_circle(Vector2(mid + sim.steering * 72.0, b.position.y + 42), 9, _ca(LIME), true, -1, true)
+	draw_circle(Vector2(mid + sim.steering * 72.0, b.position.y + 42), 9, _ca(accent), true, -1, true)
 
 func pedal(rect: Rect2, held: bool, throttle: bool) -> void:
 	var center := rect.get_center() + Vector2(0, 5 if held else 0)
 	draw_set_transform(center, 0.10 if throttle else -0.08)
 	var sz := Vector2(86, 166) if throttle else Vector2(92, 108)
 	var box := Rect2(-sz * 0.5, sz)
-	var metal := LIME if throttle else Color("ccd3d8")
+	var metal := _cb(LIME) if throttle else Color("ccd3d8")
 	if held:
-		metal = WHITE if throttle else ALERT
+		metal = WHITE if throttle else _cb(ALERT)
 	panel(box.grow(6), _ca(Color("080c12ca")), 22, _ca(RIM))
 	panel(box, _ca(metal.darkened(0.45)), 16)
 	box.size.y -= 5 if not held else 1
@@ -923,57 +1211,59 @@ func pedal(rect: Rect2, held: bool, throttle: bool) -> void:
 func speed_panel() -> void:
 	var x := w * 0.5
 	var y := h - 20.0
-	panel(Rect2(x - 134, y - 82, 268, 82), GLASS, 18, RIM)
+	var accent := _cb(LIME)
+	var alert_c := _cb(ALERT)
+	panel(Rect2(x - 134, y - 82, 268, 82), GLASS, 18, RIM, true)
 	var km := roundi(absf(sim.speed) * 3.6)
 	label("%03d" % km, x + 22, y - 24, 56, WHITE, true, 1.0)
-	label("KM/H", x + 32, y - 40, 16, LIME, true)
+	label("KM/H", x + 32, y - 40, 16, accent, true)
 	label("R" if sim.reverse else "D%d" % sim.gear, x + 32, y - 20, 16, CYAN if not sim.reverse else AMBER, true)
 	for i in 18:
 		var tint := Color("3e4b59")
 		if i <= sim.rpm() * 17:
-			tint = LIME if i < 14 else ALERT
+			tint = accent if i < 14 else alert_c
 		draw_rect(Rect2(x - 110 + i * 12, y - 13, 9, 4), tint)
 
 func dash() -> void:
 	var mid := w * 0.5
 	var y := h * 0.615
 	var is_truck := bool(sim.vspec().truck)
-	var dash_col := Color("1f242b") if is_truck else Color("2a2e36")
-	var accent := AMBER if is_truck else LIME
+	var dash_col := Color("1f242b") if is_truck else Color("252a33")
+	var accent := AMBER if is_truck else _cb(LIME)
+	var alert_c := _cb(ALERT)
 
-	# Windshield rain droplets & sweeping animated wipers!
+	# Subtle windshield diagonal specular sheen
+	line(Vector2(w * 0.14, 0), Vector2(w * 0.06, y), Color(1.0, 1.0, 1.0, 0.04), 28.0)
+
+	# Windshield rain droplets & animated dual wipers
 	if game.rain_amt > 0.12:
 		var ra: float = float(game.rain_amt)
 		for i in _rain_drops.size():
 			var d: Vector3 = _rain_drops[i]
 			var dx := d.x * w
-			var dy := fmod(d.y * y + game.time_sec * (70.0 + d.z * 90.0 + absf(sim.speed) * 2.2), y)
-			line(Vector2(dx, dy), Vector2(dx - 3.0, dy + 16.0 + d.z * 14.0), Color(0.84, 0.92, 1.0, 0.28 * ra), 1.8)
-		var sweep := sin(game.time_sec * 4.4) * 0.65 - 0.55
+			var dy := fmod(d.y * y + game.time_sec * (75.0 + d.z * 95.0 + absf(sim.speed) * 2.4), y)
+			line(Vector2(dx, dy), Vector2(dx - 3.0, dy + 18.0 + d.z * 16.0), Color(0.84, 0.92, 1.0, 0.30 * ra), 1.6)
+		var sweep := sin(game.time_sec * 4.6) * 0.65 - 0.55
 		for pivot_x in [w * 0.28, w * 0.66]:
 			var pv := Vector2(pivot_x, y - 8.0)
 			var ang := -PI * 0.5 + sweep * 0.95
 			var tip := pv + Vector2(cos(ang), sin(ang)) * (y * 0.68)
 			line(pv, tip, Color("0d1218"), 7.0)
-			line(pv, tip, Color("475569"), 2.0)
+			line(pv, tip, Color("64748b"), 2.0)
 
-	# A-pillars framing the windshield
 	for k in [-1, 1]:
 		var edge: float = mid + k * mid
 		poly([Vector2(edge, 0), Vector2(edge - k * 84, 0), Vector2(edge - k * 16, y), Vector2(edge, y)], INK)
 		line(Vector2(edge - k * 84, 0), Vector2(edge - k * 16, y), Color("4f5866"), 7)
 
-	# Hood peeking over the cowl
 	var hood_col: Color = Vehicle.PALETTE[clampi(game.paint, 0, Vehicle.PALETTE.size() - 1)]
 	poly([Vector2(0, y), Vector2(w * 0.22, y - (14 if is_truck else 36)), Vector2(w * 0.78, y - (14 if is_truck else 36)), Vector2(w, y), Vector2(w, h), Vector2(0, h)], hood_col)
 
-	# Steering column stalks (turn signal & wiper levers)
 	line(Vector2(mid - 205, y + 65), Vector2(mid - 275, y + 48), Color("161c24"), 11.0)
 	line(Vector2(mid + 205, y + 65), Vector2(mid + 275, y + 48), Color("161c24"), 11.0)
 
-	# Contoured dashboard coaming & stitched trim + air vents
-	panel(Rect2(-12, y - 14, w + 24, h), dash_col, 42)
-	panel(Rect2(-12, y + 14, w + 24, h), Color("14181e"), 32)
+	panel(Rect2(-12, y - 14, w + 24, h), dash_col, 42, SPECULAR)
+	panel(Rect2(-12, y + 14, w + 24, h), Color("12161c"), 32)
 	for i in 28:
 		line(Vector2(40 + i * 24, y - 2), Vector2(52 + i * 24, y - 2), Color("6b7280"), 1.2)
 	for vx in [mid - 355.0, mid + 295.0]:
@@ -981,14 +1271,10 @@ func dash() -> void:
 		for sl in 3:
 			line(Vector2(vx + 6, y + 35 + sl * 6), Vector2(vx + 54, y + 35 + sl * 6), Color("4b5563"), 1.5)
 
-	# Right-side air vent is drawn above; GPS radar sits cleanly top-right in ALL views!
-
-	# Central instrument binnacle
 	var bw := 580.0
 	panel(Rect2(mid - bw * 0.5, y - 40, bw, 260), Color("3c434d"), 78)
 	panel(Rect2(mid - bw * 0.5 + 8, y - 32, bw - 16, 250), INK, 72)
 
-	# Dual analog dials
 	for k in [-1, 1]:
 		var center := Vector2(mid + k * 165, y + 72)
 		draw_circle(center, 82, Color("171e27"), true, -1, true)
@@ -997,7 +1283,7 @@ func dash() -> void:
 		var value := clampf(absf(sim.speed) * 3.6 / max_spd, 0.0, 1.0) if k < 0 else sim.rpm()
 		for i in 37:
 			var v := Vector2.RIGHT.rotated(2.32 + i * 4.78 / 36.0)
-			var col := ALERT if i >= 30 and k > 0 else WHITE
+			var col := alert_c if i >= 30 and k > 0 else WHITE
 			line(center + v * 72, center + v * (61 if i % 6 == 0 else 68), col, 2.0 if i % 6 == 0 else 1.0)
 			if i % 6 == 0:
 				var at := center + v * 48
@@ -1007,61 +1293,89 @@ func dash() -> void:
 		draw_circle(center, 7, Color("05080c"))
 		label("KM/H" if k < 0 else "RPM × 1K", center.x, center.y + 34, 11, MUTED, false, 0.5)
 
-	# Center crisp digital telemetry
+	# Context-relevant middle telemetry (replaces static FUEL 100% outside ECO mode!)
 	var gear_txt := "R" if sim.reverse else "D%d" % sim.gear
 	label(gear_txt, mid, y + 40, 36, accent, true, 0.5)
 	label("%03d KM/H" % roundi(absf(sim.speed) * 3.6), mid, y + 72, 22, WHITE, true, 0.5)
-	label("FUEL  %d%%" % int(sim.fuel * 100), mid, y + 102, 13, LIME if sim.fuel > 0.25 else ALERT, true, 0.5)
-	label("COND  %d%%" % sim.condition, mid, y + 122, 13, CYAN if sim.condition > 55 else ALERT, true, 0.5)
+	var mid_stat := "NITRO %d%%" % int(sim.nitro * 100)
+	var mid_col := CYAN if sim.nitro > 0.25 else MUTED
+	match sim.mode:
+		Drive.ECO:
+			mid_stat = "FUEL  %d%%" % int(sim.fuel * 100)
+			mid_col = accent if sim.fuel > 0.25 else alert_c
+		Drive.TAXI:
+			mid_stat = "COMF  %d%%" % int(sim.comfort)
+			mid_col = CYAN if sim.comfort > 50 else alert_c
+		Drive.TRUCK:
+			mid_stat = "CARGO %d%%" % int(sim.cargo_hp)
+			mid_col = AMBER if sim.cargo_hp > 45 else alert_c
+		Drive.PURSUIT:
+			mid_stat = "GAP  %d M" % int(sim.police_gap)
+			mid_col = accent if sim.police_gap > 20 else alert_c
+	label(mid_stat, mid, y + 102, 13, mid_col, true, 0.5)
+	label("COND  %d%%" % sim.condition, mid, y + 122, 13, CYAN if sim.condition > 55 else alert_c, true, 0.5)
 
 	var blink := sin(game.time_sec * 8.5) > 0.0
 	label("◄", mid - 58, y + 36, 20, AMBER if (sim.signal_dir < 0 and blink) else Color("2a3441"), true, 0.5)
 	label("►", mid + 58, y + 36, 20, AMBER if (sim.signal_dir > 0 and blink) else Color("2a3441"), true, 0.5)
-	label("BEAM" if sim.headlights else "DRL", mid, y + 144, 11, LIME if sim.headlights else Color("475569"), true, 0.5)
+	label("BEAM" if sim.headlights else "DRL", mid, y + 144, 11, accent if sim.headlights else Color("475569"), true, 0.5)
 
 func button(id: String, box: Rect2, caption: String, active := false, sz := 22, danger := false) -> void:
 	actions[id] = box
-	var bg := ALERT if danger else (LIME if active else Color("1f2b3a"))
+	var accent := _cb(LIME)
+	var bg := _cb(ALERT) if danger else (accent if active else Color("1d2938"))
 	var fg := WHITE if danger else (INK if active else WHITE)
-	panel(box, bg, 12, Color.TRANSPARENT if active else RIM)
+	panel(box, bg, 12, Color.TRANSPARENT if active else RIM, not active)
 	label(caption, box.get_center().x, box.get_center().y + int(sz * 0.34), sz, fg, true, 0.5)
 
-func _stat_bar(x: float, y: float, bw: float, tag: String, val: float, cur_val: float) -> void:
-	label(tag, x, y + 8, 9, MUTED, true)
-	panel(Rect2(x + 28, y + 2, bw - 28, 6), Color("334155"), 3)
-	var col := LIME if val > cur_val + 0.03 else (ALERT if val < cur_val - 0.03 else CYAN)
-	panel(Rect2(x + 28, y + 2, maxf(4.0, (bw - 28) * clampf(val, 0.0, 1.0)), 6), col, 3)
+func _draw_slider(sid: String, box: Rect2, val: float, min_v := 0.0, max_v := 1.0, muted_flag := false) -> void:
+	sliders[sid] = {"rect": box, "min": min_v, "max": max_v}
+	var frac := clampf((val - min_v) / maxf(0.001, max_v - min_v), 0.0, 1.0)
+	var accent := MUTED if muted_flag else _cb(LIME)
+	panel(Rect2(box.position.x, box.get_center().y - 5, box.size.x, 10), Color("283445"), 5, RIM)
+	panel(Rect2(box.position.x, box.get_center().y - 5, maxf(8.0, box.size.x * frac), 10), accent, 5)
+	var kx := box.position.x + box.size.x * frac
+	draw_circle(Vector2(kx, box.get_center().y), 13, INK, true, -1, true)
+	draw_circle(Vector2(kx, box.get_center().y), 10, accent, true, -1, true)
+
+func _stat_bar(x: float, y: float, bw: float, tag: String, val: float, cur_val: float, num_txt := "") -> void:
+	label(tag, x, y + 9, 10, MUTED, true)
+	var bar_x := x + 30
+	var bar_w := bw - (62 if not num_txt.is_empty() else 30)
+	panel(Rect2(bar_x, y + 2, bar_w, 6), Color("334155"), 3)
+	var col := _cb(LIME) if val > cur_val + 0.02 else (_cb(ALERT) if val < cur_val - 0.02 else CYAN)
+	panel(Rect2(bar_x, y + 2, maxf(4.0, bar_w * clampf(val, 0.0, 1.0)), 6), col, 3)
+	if not num_txt.is_empty():
+		label(num_txt, x + bw, y + 9, 10, WHITE, true, 1.0)
 
 func menu() -> void:
 	var x := w * 0.5
 	var y := h * 0.5
+	var accent := _cb(LIME)
+	var alert_c := _cb(ALERT)
 
 	if page == "title":
-		# Completely open sunset boulevard showcase (NO harsh top rectangle bar!)
-		panel(Rect2(PAD, 24, 344, 88), GLASS, 16, RIM)
+		panel(Rect2(PAD, 24, 348, 88), GLASS, 16, RIM, true)
 		label("DOCTRATE", PAD + 22, 68, 42, WHITE, true)
-		label("DRIVING", PAD + 206, 68, 42, LIME, true)
-		label("OFFLINE  •  VERSION 2.0", PAD + 24, 94, 14, MUTED, true)
+		label("DRIVING", PAD + 206, 68, 42, accent, true)
+		label("OFFLINE  •  VERSION 4.1", PAD + 24, 94, 14, MUTED, true)
 
-		# Daily Drive offline challenge pill below logo
 		var dm: int = int(game.daily_mode())
 		var d_done: bool = game.is_daily_complete()
-		var daily_box := Rect2(PAD, 122, 290, 38)
+		var daily_box := Rect2(PAD, 122, 304, 38)
 		actions["daily"] = daily_box
-		panel(daily_box, GLASS, 19, Color("334155") if d_done else AMBER)
-		var d_txt := ("DAILY DONE  •  " if d_done else "DAILY: +120 CR  •  ") + str(Drive.MODES[dm][0]).to_upper()
+		panel(daily_box, GLASS, 19, Color("334155") if d_done else AMBER, true)
+		var d_txt := ("DAILY DONE  •  " if d_done else "DAILY: +120 CR  •  ") + str(MISSION_CATALOG[clampi(dm, 0, MISSION_CATALOG.size() - 1)][0]).to_upper()
 		label(d_txt, daily_box.position.x + 14, daily_box.position.y + 24, 13, MUTED if d_done else AMBER, true)
 
-		# Currency, Stars & Badges pill top-right
-		panel(Rect2(w - PAD - 332, 26, 332, 56), GLASS, 28, RIM)
-		label("★ %d" % game.total_stars(), w - PAD - 302, 62, 20, LIME, true)
+		panel(Rect2(w - PAD - 332, 26, 332, 56), GLASS, 28, RIM, true)
+		label("★ %d" % game.total_stars(), w - PAD - 302, 62, 20, accent, true)
 		label("◆ %d/%d" % [game.badges.size(), Drive.BADGES.size()], w - PAD - 210, 62, 18, AMBER, true)
 		label("%d CR" % game.credits, w - PAD - 26, 62, 20, WHITE, true, 1.0)
 
-		# Sleek 6-button bottom launch dock
 		var dock_w := minf(w - 52.0, 1080.0)
 		var dock := Rect2(x - dock_w * 0.5, h - 104, dock_w, 80)
-		panel(dock, GLASS, 22, RIM)
+		panel(dock, GLASS, 22, RIM, true)
 		var items := [["play", "PLAY", true], ["routes", "MISSIONS", false], ["garage", "GARAGE", false], ["badges", "BADGES", false], ["route11", "2P DUEL", false], ["settings", "SETTINGS", false]]
 		var bw := (dock_w - 74.0) / float(items.size())
 		for i in items.size():
@@ -1070,19 +1384,19 @@ func menu() -> void:
 		return
 
 	if page == "garage":
-		panel(Rect2(PAD, 22, 290, 62), GLASS, 16, RIM)
+		panel(Rect2(PAD, 22, 290, 62), GLASS, 16, RIM, true)
 		label("GARAGE", PAD + 20, 64, 34, WHITE, true)
-		label("%d CR" % game.credits, PAD + 268, 62, 24, LIME, true, 1.0)
+		label("%d CR" % game.credits, PAD + 268, 62, 24, accent, true, 1.0)
 
 		var env_name: String = ["SUNSET", "DAY", "NIGHT", "RAIN"][clampi(game.showroom_env, 0, 3)]
 		button("showroom_env", Rect2(w - PAD - 304, 22, 168, 56), "ENV: " + env_name, false, 17)
 		button("back", Rect2(w - PAD - 122, 22, 122, 56), "DONE", true, 21)
-		panel(Rect2(x - 86, 26, 172, 32), GLASS, 16, RIM)
+		panel(Rect2(x - 86, 26, 172, 32), GLASS, 16, RIM, true)
 		label("DRAG TO ORBIT", x, 47, 13, WHITE, true, 0.5)
 
-		var pan_w := minf(w - 44.0, 1100.0)
-		var pan := Rect2(x - pan_w * 0.5, h - 262, pan_w, 240)
-		panel(pan, GLASS, 22, RIM)
+		var pan_w := minf(w - 44.0, 1140.0)
+		var pan := Rect2(x - pan_w * 0.5, h - 270, pan_w, 248)
+		panel(pan, GLASS, 22, RIM, true)
 		var tabs := ["CARS", "STYLE", "TUNING", "SERVICE"]
 		var tw := (pan_w - 40.0) / 4.0
 		for i in 4:
@@ -1095,134 +1409,141 @@ func menu() -> void:
 			var cur_v: Dictionary = Drive.VEHICLES[clampi(sim.vehicle_id, 0, n - 1)]
 			for i in n:
 				var v: Dictionary = Drive.VEHICLES[i]
-				var box := Rect2(pan.position.x + 14 + i * (cw + 8), cy, cw, 158)
+				var box := Rect2(pan.position.x + 14 + i * (cw + 8), cy, cw, 166)
 				var is_owned: bool = game.owned.has(i)
 				var active: bool = sim.vehicle_id == i
 				actions["car" + str(i)] = box
-				panel(box, Color("20343a") if active else PANEL, 14, LIME if active else RIM)
-				label(str(v.name).to_upper(), box.position.x + 10, box.position.y + 24, 16, WHITE, true)
-				label(str(v.class), box.position.x + 10, box.position.y + 40, 10, MUTED)
-				_stat_bar(box.position.x + 10, box.position.y + 52, cw - 20, "SPD", float(v.vmax) / 56.0, float(cur_v.vmax) / 56.0)
-				_stat_bar(box.position.x + 10, box.position.y + 68, cw - 20, "ACC", float(v.accel) / 11.2, float(cur_v.accel) / 11.2)
-				_stat_bar(box.position.x + 10, box.position.y + 84, cw - 20, "GRP", float(v.grip) / 1.30, float(cur_v.grip) / 1.30)
-				_stat_bar(box.position.x + 10, box.position.y + 100, cw - 20, "ARM", float(v.armor) / 1.88, float(cur_v.armor) / 1.88)
+				panel(box, Color("20343a") if active else PANEL, 14, accent if active else RIM, true)
+				label(str(v.name).to_upper(), box.position.x + 10, box.position.y + 23, 15, WHITE, true)
+				var cls_txt := str(v.class) + (" • +35%" if i == 3 else "")
+				label(cls_txt, box.position.x + 10, box.position.y + 39, 11, AMBER if i == 3 else MUTED)
+				_stat_bar(box.position.x + 10, box.position.y + 50, cw - 20, "SPD", float(v.vmax) / 56.0, float(cur_v.vmax) / 56.0, "%d" % roundi(float(v.vmax) * 3.6))
+				_stat_bar(box.position.x + 10, box.position.y + 67, cw - 20, "ACC", float(v.accel) / 11.2, float(cur_v.accel) / 11.2, "%.1f" % float(v.accel))
+				_stat_bar(box.position.x + 10, box.position.y + 84, cw - 20, "GRP", float(v.grip) / 1.30, float(cur_v.grip) / 1.30, "%.1f" % float(v.grip))
+				_stat_bar(box.position.x + 10, box.position.y + 101, cw - 20, "ECO", float(v.eco) / 1.34, float(cur_v.eco) / 1.34, "%.1f" % float(v.eco))
+				_stat_bar(box.position.x + 10, box.position.y + 118, cw - 20, "ARM", float(v.armor) / 1.92, float(cur_v.armor) / 1.92, "%.1f" % float(v.armor))
 				var tag := "EQUIPPED" if active else ("SELECT" if is_owned else "%d CR" % int(v.price))
-				label(tag, box.get_center().x, box.end.y - 12, 14, LIME if (active or not is_owned) else WHITE, true, 0.5)
+				label(tag, box.get_center().x, box.end.y - 10, 14, accent if (active or not is_owned) else WHITE, true, 0.5)
 		elif garage_tab == 1:
-			label("PAINT", pan.position.x + 22, cy + 16, 12, MUTED, true)
+			label("PAINT: %s" % Vehicle.PALETTE_NAMES[clampi(game.paint, 0, Vehicle.PALETTE_NAMES.size() - 1)].to_upper(), pan.position.x + 22, cy + 16, 12, MUTED, true)
 			for i in Vehicle.PALETTE.size():
-				var sb := Rect2(pan.position.x + 22 + i * 68, cy + 24, 58, 42)
+				var sb := Rect2(pan.position.x + 22 + i * 74, cy + 24, 66, 40)
 				actions["paint" + str(i)] = sb
 				if i == game.paint:
 					panel(sb.grow(4), WHITE, 12)
 				panel(sb, Vehicle.PALETTE[i], 9, Color("ffffff44"))
-			label("RIMS", pan.position.x + 22, cy + 88, 12, MUTED, true)
+				label(Vehicle.PALETTE_NAMES[i], sb.get_center().x, sb.end.y + 13, 10, WHITE if i == game.paint else MUTED, i == game.paint, 0.5)
+			label("RIMS: %s" % Vehicle.RIM_NAMES[clampi(game.rim, 0, Vehicle.RIM_NAMES.size() - 1)].to_upper(), pan.position.x + 22, cy + 96, 12, MUTED, true)
 			for i in Vehicle.RIM_PALETTE.size():
-				var rb := Rect2(pan.position.x + 22 + i * 68, cy + 96, 58, 30)
+				var rb := Rect2(pan.position.x + 22 + i * 74, cy + 104, 66, 32)
 				actions["rim" + str(i)] = rb
 				if i == game.rim:
-					panel(rb.grow(3), LIME, 9)
+					panel(rb.grow(3), accent, 9)
 				panel(rb, Vehicle.RIM_PALETTE[i], 8, RIM)
-			label("UNDERGLOW NEON", pan.position.x + 318, cy + 88, 12, MUTED, true)
+				label(Vehicle.RIM_NAMES[i], rb.get_center().x, rb.end.y + 13, 10, WHITE if i == game.rim else MUTED, i == game.rim, 0.5)
+			label("UNDERGLOW: %s" % Vehicle.UNDERGLOW_NAMES[clampi(game.underglow, 0, Vehicle.UNDERGLOW_NAMES.size() - 1)].to_upper(), pan.position.x + 340, cy + 96, 12, MUTED, true)
 			for i in Vehicle.UNDERGLOW_PALETTE.size():
-				var ub := Rect2(pan.position.x + 318 + i * 54, cy + 96, 46, 30)
+				var ub := Rect2(pan.position.x + 340 + i * 62, cy + 104, 54, 32)
 				actions["uglow" + str(i)] = ub
 				if i == game.underglow:
 					panel(ub.grow(3), WHITE, 9)
 				var ucol: Color = Vehicle.UNDERGLOW_PALETTE[i]
 				panel(ub, Color("1e293b") if i == 0 else ucol, 8, RIM)
-				if i == 0:
-					label("OFF", ub.get_center().x, ub.get_center().y + 5, 10, MUTED, true, 0.5)
-			button("stripe", Rect2(pan.end.x - 246, cy + 18, 224, 54), "STRIPE: " + ("ON" if game.stripe else "OFF"), game.stripe, 18)
-			button("plate_cycle", Rect2(pan.end.x - 246, cy + 84, 224, 54), "PLATE: " + game.current_plate_text(), false, 16)
+				label(Vehicle.UNDERGLOW_NAMES[i], ub.get_center().x, ub.end.y + 13, 10, WHITE if i == game.underglow else MUTED, i == game.underglow, 0.5)
+			button("stripe", Rect2(pan.end.x - 252, cy + 20, 230, 56), "STRIPE: " + ("ON" if game.stripe else "OFF"), game.stripe, 18)
+			button("plate_cycle", Rect2(pan.end.x - 252, cy + 90, 230, 56), "PLATE: " + game.current_plate_text(), false, 16)
 		elif garage_tab == 2:
+			label("GLOBAL TUNING — APPLIES TO ALL OWNED VEHICLES", pan.get_center().x, cy + 9, 11, CYAN, true, 0.5)
 			var upgs := [
-				["upg_engine", "ENGINE", sim.upgrade],
-				["upg_brake", "BRAKES", sim.brake_lv],
-				["upg_grip", "TIRES / GRIP", sim.grip_lv],
-				["upg_eco", "NITRO / ECO", sim.eco_lv],
+				["upg_engine", "ENGINE", sim.upgrade, "+10 km/h • +Accel"],
+				["upg_brake", "BRAKES", sim.brake_lv, "+12% Stop Power"],
+				["upg_grip", "TIRES / GRIP", sim.grip_lv, "+9% Cornering"],
+				["upg_eco", "NITRO / ECO", sim.eco_lv, "-8% Fuel • +Boost"],
 			]
 			var uw := (pan_w - 58.0) / 4.0
 			for i in 4:
 				var u: Array = upgs[i]
-				var ub := Rect2(pan.position.x + 14 + i * (uw + 10), cy, uw, 148)
+				var ub := Rect2(pan.position.x + 14 + i * (uw + 10), cy + 20, uw, 136)
 				var lv: int = int(u[2])
 				var cost := 160 + lv * 140
-				panel(ub, PANEL, 14, RIM)
-				label(u[1], ub.get_center().x, ub.position.y + 34, 19, WHITE, true, 0.5)
+				panel(ub, PANEL, 14, RIM, true)
+				label(u[1], ub.get_center().x, ub.position.y + 28, 19, WHITE, true, 0.5)
+				label(u[3], ub.get_center().x, ub.position.y + 46, 11, MUTED, false, 0.5)
 				for k in 3:
-					panel(Rect2(ub.position.x + 18 + k * ((uw - 48) / 3.0 + 6), ub.position.y + 54, (uw - 48) / 3.0, 10), LIME if k < lv else Color("334155"), 5)
-				button(u[0], Rect2(ub.position.x + 14, ub.end.y - 54, uw - 28, 42), "MAXED" if lv >= 3 else "%d CR" % cost, lv < 3, 18)
+					panel(Rect2(ub.position.x + 18 + k * ((uw - 48) / 3.0 + 6), ub.position.y + 58, (uw - 48) / 3.0, 10), accent if k < lv else Color("334155"), 5)
+				button(u[0], Rect2(ub.position.x + 14, ub.end.y - 52, uw - 28, 40), "MAXED" if lv >= 3 else "%d CR" % cost, lv < 3, 18)
 		else:
 			var parts := [
-				["service_body", "BODY", sim.body_hp],
-				["service_engine", "ENGINE", sim.engine_hp],
-				["service_tire", "TIRES", sim.tire_hp],
+				["service_body", "BODY", sim.body_hp, "Hood smoke < 55%"],
+				["service_engine", "ENGINE", sim.engine_hp, "Up to -16% speed"],
+				["service_tire", "TIRES", sim.tire_hp, "Up to -20% grip"],
 			]
 			var pw := (pan_w - 64.0) / 4.0
 			for i in 3:
 				var pt: Array = parts[i]
-				var pb := Rect2(pan.position.x + 14 + i * (pw + 10), cy, pw, 148)
+				var pb := Rect2(pan.position.x + 14 + i * (pw + 10), cy + 6, pw, 152)
 				var hp: int = int(pt[2])
 				var cost := _repair_cost(100 - hp)
-				panel(pb, PANEL, 14, RIM)
-				label("%s  %d%%" % [pt[1], hp], pb.get_center().x, pb.position.y + 36, 19, LIME if hp > 70 else (AMBER if hp > 40 else ALERT), true, 0.5)
-				panel(Rect2(pb.position.x + 16, pb.position.y + 56, pw - 32, 10), Color("334155"), 5)
-				panel(Rect2(pb.position.x + 16, pb.position.y + 56, (pw - 32) * hp * 0.01, 10), LIME if hp > 70 else (AMBER if hp > 40 else ALERT), 5)
+				panel(pb, PANEL, 14, RIM, true)
+				label("%s  %d%%" % [pt[1], hp], pb.get_center().x, pb.position.y + 32, 19, accent if hp > 70 else (AMBER if hp > 40 else alert_c), true, 0.5)
+				label(pt[3], pb.get_center().x, pb.position.y + 52, 11, MUTED, false, 0.5)
+				panel(Rect2(pb.position.x + 16, pb.position.y + 66, pw - 32, 10), Color("334155"), 5)
+				panel(Rect2(pb.position.x + 16, pb.position.y + 66, (pw - 32) * hp * 0.01, 10), accent if hp > 70 else (AMBER if hp > 40 else alert_c), 5)
 				button(pt[0], Rect2(pb.position.x + 14, pb.end.y - 54, pw - 28, 42), "OK" if cost == 0 else "%d CR" % cost, cost > 0, 18)
 			var all_cost := _repair_cost(100 - sim.body_hp) + _repair_cost(100 - sim.engine_hp) + _repair_cost(100 - sim.tire_hp)
 			all_cost = maxi(25, int(all_cost * 0.8)) if sim.condition < 100 else 0
-			var ab := Rect2(pan.position.x + 14 + 3 * (pw + 10), cy, pw, 148)
-			panel(ab, PANEL, 14, LIME if all_cost > 0 else RIM)
-			label("FULL SERVICE", ab.get_center().x, ab.position.y + 36, 18, WHITE, true, 0.5)
-			label("20% BUNDLE", ab.get_center().x, ab.position.y + 62, 13, LIME, true, 0.5)
+			var ab := Rect2(pan.position.x + 14 + 3 * (pw + 10), cy + 6, pw, 152)
+			panel(ab, PANEL, 14, accent if all_cost > 0 else RIM, true)
+			label("FULL SERVICE", ab.get_center().x, ab.position.y + 34, 18, WHITE, true, 0.5)
+			label("20% BUNDLE DISCOUNT", ab.get_center().x, ab.position.y + 58, 12, accent, true, 0.5)
 			button("service_all", Rect2(ab.position.x + 14, ab.end.y - 54, pw - 28, 42), "OK" if all_cost == 0 else "%d CR" % all_cost, all_cost > 0, 18)
 		return
 
-	draw_rect(Rect2(0, 0, w, h), Color("060b13b8"))
+	draw_rect(Rect2(0, 0, w, h), Color("050a12bc"))
 
 	if page == "routes":
 		var mw := minf(w - 40.0, 1180.0)
 		var mh := 616.0
-		panel(Rect2(x - mw * 0.5, y - mh * 0.5, mw, mh), GLASS, 24, RIM)
+		panel(Rect2(x - mw * 0.5, y - mh * 0.5, mw, mh), GLASS, 24, RIM, true)
 		label("SELECT DRIVE", x - mw * 0.5 + 30, y - mh * 0.5 + 56, 40, WHITE, true)
-		label("★ %d / %d" % [game.total_stars(), Drive.FREE * 3], x - mw * 0.5 + 270, y - mh * 0.5 + 52, 21, LIME, true)
+		label("★ %d / %d" % [game.total_stars(), 36], x - mw * 0.5 + 270, y - mh * 0.5 + 52, 21, accent, true)
 		button("badges", Rect2(x + mw * 0.5 - 270, y - mh * 0.5 + 22, 130, 46), "BADGES", false, 18)
 		button("back", Rect2(x + mw * 0.5 - 128, y - mh * 0.5 + 22, 98, 46), "BACK", false, 18)
 
-		# 6 x 2 crisp grid fitting ALL 12 modes (11 solo + 2P Duel)!
-		var cols := 6
-		var card_w := (mw - 60.0 - (cols - 1) * 10.0) / float(cols)
+		var cols := 7
+		var card_w := (mw - 60.0 - (cols - 1) * 8.0) / float(cols)
 		var card_h := 204.0
-		for i in Drive.MODES.size():
-			var row: Array = Drive.MODES[i]
-			var cx := x - mw * 0.5 + 30 + (i % cols) * (card_w + 10)
+		for i in MISSION_CATALOG.size():
+			var row: Array = MISSION_CATALOG[i]
+			var cx := x - mw * 0.5 + 30 + (i % cols) * (card_w + 8)
 			var cy := y - mh * 0.5 + 88 + int(i / float(cols)) * (card_h + 14)
 			var box := Rect2(cx, cy, card_w, card_h)
-			var selected := sim.mode == i
+			var selected: bool = int(game.active_slot) == i
+			var is_city_card: bool = bool(row[3])
 			actions["route" + str(i)] = box
-			panel(box, Color("20343a") if selected else PANEL, 14, LIME if selected else (CYAN if i == Drive.DUEL else RIM))
-			label("%02d" % (i + 1), box.position.x + 12, box.position.y + 26, 15, CYAN if i == Drive.DUEL else LIME, true)
-			label(Drive.BIOMES[int(row[3])].name.to_upper(), box.end.x - 12, box.position.y + 25, 9, CYAN, true, 1.0)
-			label(str(row[0]).to_upper(), box.position.x + 12, box.position.y + 62, 22, WHITE, true)
-			label(str(row[1]), box.position.x + 12, box.position.y + 88, 11, MUTED)
-			if i == Drive.FREE:
-				label("OPEN ROAD", box.position.x + 12, box.end.y - 20, 12, LIME, true)
-			elif i == Drive.DUEL:
-				label("PASS & PLAY", box.position.x + 12, box.end.y - 20, 12, CYAN, true)
+			panel(box, Color("20343a") if selected else PANEL, 14, accent if selected else (CYAN if is_city_card else RIM), true)
+			label("%02d" % (i + 1), box.position.x + 10, box.position.y + 25, 14, CYAN if is_city_card else accent, true)
+			label(str(row[2]), box.end.x - 10, box.position.y + 24, 9, CYAN if is_city_card else AMBER, true, 1.0)
+			label(str(row[0]).to_upper(), box.position.x + 10, box.position.y + 60, 16, WHITE, true)
+			label(str(row[1]), box.position.x + 10, box.position.y + 84, 10, MUTED)
+			if i == 10:
+				label("OPEN 2D", box.position.x + 10, box.end.y - 20, 11, accent, true)
+			elif i == 11:
+				label("PASS & PLAY", box.position.x + 10, box.end.y - 20, 11, CYAN, true)
 			else:
 				var st := int(game.stars_map.get(i, 0))
 				for s_i in 3:
-					star_shape(Vector2(box.position.x + 22 + s_i * 20, box.end.y - 25), 7.8, s_i < st)
-			var dist_txt := "%d M" % int(row[2]) if int(row[2]) > 0 else "ENDLESS"
-			if game.best.has(i) and i < Drive.FREE:
-				dist_txt = "%.1fs" % float(game.best[i])
-			label(dist_txt, box.end.x - 12, box.end.y - 20, 13, WHITE, true, 1.0)
+					star_shape(Vector2(box.position.x + 18 + s_i * 18, box.end.y - 25), 7.2, s_i < st)
+			if game.best.has(i) and i != 10 and i != 11:
+				label("%.1fs" % float(game.best[i]), box.end.x - 10, box.end.y - 20, 12, WHITE, true, 1.0)
 
-		# Bottom options strip: Parking Bays + Difficulty + Weather + Free Biome
 		var sy := y + mh * 0.5 - 78
+		label("QUICK PARK:", x - mw * 0.5 + 30, sy - 10, 11, MUTED, true)
 		for p_i in Drive.PARK_STAGES.size():
-			button("parkstage" + str(p_i), Rect2(x - mw * 0.5 + 30 + p_i * 158, sy, 148, 44), str(Drive.PARK_STAGES[p_i].name).to_upper(), sim.mode == Drive.PARK and sim.park_stage == p_i, 12)
+			var pn := str(Drive.PARK_STAGES[p_i].name).to_upper()
+			if bool(Drive.PARK_STAGES[p_i].reverse):
+				pn = "REVERSE (R)"
+			button("parkstage" + str(p_i), Rect2(x - mw * 0.5 + 30 + p_i * 158, sy, 148, 44), pn, sim.mode == Drive.PARK and sim.park_stage == p_i, 12)
 		button("difficulty", Rect2(x + mw * 0.5 - 600, sy, 166, 44), "DIFF: " + ["ROOKIE", "PRO", "MASTER"][sim.difficulty], false, 13)
 		button("weather", Rect2(x + mw * 0.5 - 424, sy, 150, 44), "WX: " + ["CLEAR", "RAIN"][sim.weather], sim.weather == 1, 13)
 		button("free_biome", Rect2(x + mw * 0.5 - 264, sy, 234, 44), "FREE: " + Drive.BIOMES[game.free_biome].name.to_upper(), false, 12)
@@ -1230,7 +1551,7 @@ func menu() -> void:
 	elif page == "badges":
 		var bw := minf(w - 60.0, 1020.0)
 		var bh := 560.0
-		panel(Rect2(x - bw * 0.5, y - bh * 0.5, bw, bh), GLASS, 24, RIM)
+		panel(Rect2(x - bw * 0.5, y - bh * 0.5, bw, bh), GLASS, 24, RIM, true)
 		label("BADGES", x - bw * 0.5 + 34, y - bh * 0.5 + 56, 40, WHITE, true)
 		label("◆ %d / %d UNLOCKED" % [game.badges.size(), Drive.BADGES.size()], x - bw * 0.5 + 204, y - bh * 0.5 + 52, 19, AMBER, true)
 		button("back", Rect2(x + bw * 0.5 - 134, y - bh * 0.5 + 22, 102, 46), "DONE", true, 19)
@@ -1244,91 +1565,109 @@ func menu() -> void:
 			var by := y - bh * 0.5 + 94 + int(i / float(cols)) * (ch + 14)
 			var box := Rect2(bx, by, cw, ch)
 			var unlocked: bool = game.badges.has(str(bd.id))
-			panel(box, Color("243023") if unlocked else PANEL, 14, AMBER if unlocked else RIM)
+			panel(box, Color("243023") if unlocked else PANEL, 14, AMBER if unlocked else RIM, true)
 			star_shape(Vector2(box.position.x + 28, box.position.y + 32), 14.0, unlocked, AMBER)
 			label(str(bd.name).to_upper(), box.position.x + 52, box.position.y + 39, 17, WHITE if unlocked else MUTED, true)
 			label(str(bd.desc), box.position.x + 16, box.position.y + 82, 12, MUTED)
 			label("UNLOCKED" if unlocked else "LOCKED", box.end.x - 14, box.end.y - 16, 11, AMBER if unlocked else Color("475569"), true, 1.0)
 
 	elif page == "settings":
-		panel(Rect2(x - 390, y - 275, 780, 550), GLASS, 24, RIM)
-		label("SETTINGS", x - 348, y - 216, 40, WHITE, true)
-		button("back", Rect2(x + 240, y - 252, 110, 46), "DONE", true, 20)
+		panel(Rect2(x - 400, y - 286, 800, 572), GLASS, 24, RIM, true)
+		label("SETTINGS", x - 358, y - 226, 40, WHITE, true)
+		button("back", Rect2(x + 248, y - 262, 110, 46), "DONE", true, 20)
 
 		var tabs := ["DISPLAY", "CONTROLS", "AUDIO", "GAMEPLAY"]
-		var stw := (700.0 - 18.0) / 4.0
+		var stw := (716.0 - 18.0) / 4.0
 		for i in 4:
-			button("stab" + str(i), Rect2(x - 350 + i * (stw + 6), y - 184, stw, 40), tabs[i], settings_tab == i, 16)
+			button("stab" + str(i), Rect2(x - 358 + i * (stw + 6), y - 194, stw, 40), tabs[i], settings_tab == i, 16)
 
-		var rows := []
-		match settings_tab:
-			0:
-				rows = [
-					["quality", "GRAPHICS", ["LOW  (0.8× / 40 FPS)", "MEDIUM  (0.9× / 45 FPS)", "HIGH  (NATIVE / 60 FPS)"][game.quality]],
-					["weather", "WEATHER", ["CLEAR SKY", "DYNAMIC RAIN"][sim.weather]],
-					["show_fps", "FPS COUNTER", "ON" if game.show_fps else "OFF"],
-					["free_biome", "FREE DRIVE MAP", Drive.BIOMES[game.free_biome].name.to_upper()],
-				]
-			1:
-				rows = [
-					["control_mode", "STEERING", ["TOUCH WHEEL", "LEFT / RIGHT ARROWS", "TILT / ACCELEROMETER"][game.control_mode]],
-					["manual_gear", "TRANSMISSION", "MANUAL PADDLES" if sim.manual_gear else "AUTOMATIC"],
-					["left_handed", "CONTROL LAYOUT", "LEFT-HANDED" if game.left_handed else "STANDARD"],
-					["control_opacity", "HUD OPACITY", "%d%%" % roundi(game.control_opacity * 100)],
-				]
-			2:
-				rows = [
-					["vol_master", "MASTER AUDIO", "%d%%" % roundi(game.sound.master_vol * 100)],
-					["vol_music", "SYNTHWAVE MUSIC", "%d%%" % roundi(game.sound.music_vol * 100)],
-					["vol_engine", "ENGINE AUDIO", "%d%%" % roundi(game.sound.engine_vol * 100)],
-					["vol_sfx", "SFX & SIRENS", "%d%%" % roundi(game.sound.sfx_vol * 100)],
-				]
-			_:
-				rows = [
-					["difficulty", "DIFFICULTY", ["ROOKIE", "PRO", "MASTER"][sim.difficulty]],
-					["traffic_density", "TRAFFIC", ["LIGHT", "NORMAL", "HEAVY"][sim.traffic_density]],
-					["haptics", "HAPTICS", "ON" if game.haptics else "OFF"],
-					["shake_scale", "CAMERA SHAKE", ["OFF", "LOW (50%)", "FULL (100%)"][0 if game.shake_scale < 0.1 else (1 if game.shake_scale < 0.8 else 2)]],
-					["reduce_flash", "REDUCE FLASH", "ON" if game.reduce_flash else "OFF"],
-				]
-
-		for i in rows.size():
-			var r: Array = rows[i]
-			var ry := y - 122 + i * 56
-			label(r[1], x - 348, ry + 28, 17, MUTED, true)
-			button(r[0], Rect2(x - 10, ry, 360, 44), r[2], false, 16)
-
-		button("reset_profile", Rect2(x - 348, y + 204, 290, 44), "CONFIRM RESET?" if confirm_reset else "RESET PROGRESS", false, 17, confirm_reset)
-		if game.control_mode == 2:
-			button("calibrate_tilt", Rect2(x + 20, y + 204, 330, 44), "CALIBRATE TILT", true, 17)
+		if settings_tab == 2:
+			# 6-Bus Draggable Audio Sliders + Quick Mute All (preserves vol_* click compatibility too!)
+			var a_rows := [
+				["master", "MASTER AUDIO", game.sound.master_vol],
+				["music", "SYNTHWAVE MUSIC", game.sound.music_vol],
+				["engine", "ENGINE AUDIO", game.sound.engine_vol],
+				["sfx", "SFX & SIRENS", game.sound.sfx_vol],
+				["ambience", "RAIN & WIND", game.sound.ambience_vol],
+				["ui", "UI CLICKS", game.sound.ui_vol],
+			]
+			for i in a_rows.size():
+				var r: Array = a_rows[i]
+				var ry := y - 134 + i * 50
+				label(r[1], x - 358, ry + 26, 15, MUTED, true)
+				_draw_slider("sld_" + str(r[0]), Rect2(x - 80, ry + 4, 340, 32), float(r[2]), 0.0, 1.0, game.sound.muted)
+				button("vol_" + str(r[0]), Rect2(x + 276, ry + 2, 82, 36), "%d%%" % roundi(float(r[2]) * 100), false, 14)
+			button("mute_all", Rect2(x + 120, y + 214, 238, 44), "UNMUTE AUDIO" if game.sound.muted else "MUTE ALL", game.sound.muted, 16, game.sound.muted)
 		else:
-			label("PIXEL 3A XL  •  ~%d FPS  •  OFFLINE" % roundi(game.fps_smooth), x + 348, y + 232, 14, LIME, true, 1.0)
+			var rows := []
+			match settings_tab:
+				0:
+					var q_labels := ["LOW  (0.72×)", "MEDIUM  (0.82×)", "HIGH  (0.90×)"] if OS.has_feature("mobile") else ["LOW  (0.80×)", "MEDIUM  (0.88×)", "HIGH  (NATIVE MSAA)"]
+					rows = [
+						["quality", "GRAPHICS", q_labels[game.quality]],
+						["fps_cap", "FPS LIMIT", game.fps_cap_label()],
+						["vsync", "VSYNC", "ON  (TEAR-FREE)" if game.vsync_enabled else "OFF  (UNCAPPED)"],
+						["weather", "WEATHER", ["CLEAR SKY", "DYNAMIC RAIN"][sim.weather]],
+						["show_fps", "FPS COUNTER", "ON" if game.show_fps else "OFF"],
+						["free_biome", "FREE DRIVE MAP", Drive.BIOMES[game.free_biome].name.to_upper()],
+					]
+				1:
+					rows = [
+						["control_mode", "STEERING", ["TOUCH WHEEL", "LEFT / RIGHT ARROWS", "TILT / ACCELEROMETER"][game.control_mode]],
+						["manual_gear", "TRANSMISSION", "MANUAL PADDLES" if sim.manual_gear else "AUTOMATIC"],
+						["left_handed", "CONTROL LAYOUT", "LEFT-HANDED" if game.left_handed else "STANDARD"],
+						["control_opacity", "HUD OPACITY", "%d%%" % roundi(game.control_opacity * 100)],
+					]
+				_:
+					rows = [
+						["difficulty", "DIFFICULTY", ["ROOKIE", "PRO", "MASTER"][sim.difficulty]],
+						["traffic_density", "TRAFFIC", ["LIGHT", "NORMAL", "HEAVY"][sim.traffic_density]],
+						["haptics", "HAPTICS", "ON" if game.haptics else "OFF"],
+						["shake_scale", "CAMERA SHAKE", ["OFF", "LOW (50%)", "FULL (100%)"][0 if game.shake_scale < 0.1 else (1 if game.shake_scale < 0.8 else 2)]],
+						["reduce_flash", "REDUCE FLASH", "ON" if game.reduce_flash else "OFF"],
+						["colorblind", "COLORBLIND MODE", ["OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"][clampi(game.colorblind, 0, 3)]],
+					]
+			for i in rows.size():
+				var r: Array = rows[i]
+				var ry := y - 132 + i * 52
+				label(r[1], x - 358, ry + 26, 16, MUTED, true)
+				if r[0] == "control_opacity":
+					_draw_slider("sld_opacity", Rect2(x - 10, ry + 4, 272, 32), float(game.control_opacity), 0.55, 1.0)
+					button("control_opacity", Rect2(x + 276, ry + 2, 82, 36), "%d%%" % roundi(game.control_opacity * 100), false, 14)
+				else:
+					button(r[0], Rect2(x - 10, ry, 368, 42), r[2], false, 15)
+
+		button("reset_profile", Rect2(x - 358, y + 214, 290, 44), "CONFIRM RESET?" if confirm_reset else "RESET PROGRESS", false, 17, confirm_reset)
+		if game.control_mode == 2 and settings_tab != 2:
+			button("calibrate_tilt", Rect2(x + 20, y + 214, 338, 44), "CALIBRATE TILT", true, 17)
+		elif settings_tab != 2:
+			label("%s  •  ~%d FPS  •  OFFLINE" % [_device_tag(), roundi(game.fps_smooth)], x + 358, y + 242, 14, accent, true, 1.0)
 
 	elif page in ["handoff", "duel_result"]:
 		var swap := page == "handoff"
-		var title := "DRIVER 1 WINS" if game.first_time < sim.elapsed else "DRIVER 2 WINS"
-		if is_equal_approx(game.first_time, sim.elapsed):
-			title = "DEAD HEAT"
-		panel(Rect2(x - 320, y - 208, 640, 416), GLASS, 24, RIM)
-		label("800 M  •  PASS & PLAY", x, y - 148, 18, CYAN, true, 0.5)
-		label("PASS TO DRIVER 2" if swap else title, x, y - 76, 48, WHITE, true, 0.5)
-		var times := "Driver 1   %.2f s  (%d hits)" % [game.first_time, game.first_collisions]
+		var p1_win: bool = game.first_time < sim.elapsed or (absf(game.first_time - sim.elapsed) < 0.05 and game.first_collisions < sim.collisions)
+		var tie: bool = absf(game.first_time - sim.elapsed) < 0.05 and game.first_collisions == sim.collisions
+		var title := "DEAD HEAT" if tie else ("DRIVER 1 WINS" if p1_win else "DRIVER 2 WINS")
+		panel(Rect2(x - 320, y - 216, 640, 432), GLASS, 24, RIM, true)
+		label("800 M  •  PASS & PLAY" + ("  •  RACE P1 GHOST!" if swap else ""), x, y - 156, 17, CYAN, true, 0.5)
+		label("PASS TO DRIVER 2" if swap else title, x, y - 82, 48, WHITE, true, 0.5)
+		var t1 := "Driver 1   %.2f s  (%d hits)" % [game.first_time, game.first_collisions]
+		label(t1, x, y - 32, 21, MUTED, false, 0.5)
 		if not swap:
-			times += "\nDriver 2   %.2f s  (%d hits)" % [sim.elapsed, sim.collisions]
-		label(times.split("\n")[0], x, y - 28, 21, MUTED, false, 0.5)
-		if not swap:
-			label(times.split("\n")[1], x, y + 4, 21, MUTED, false, 0.5)
-		button("handoff" if swap else "again", Rect2(x - 240, y + 36, 480, 58), "START RUN 2" if swap else "REMATCH", true, 23)
-		button("routes", Rect2(x - 240, y + 106, 480, 54), "MISSIONS", false, 21)
+			label("Driver 2   %.2f s  (%d hits)" % [sim.elapsed, sim.collisions], x, y + 4, 21, MUTED, false, 0.5)
+		else:
+			label("P1's holographic ghost leads run 2!", x, y + 4, 16, accent, true, 0.5)
+		button("handoff" if swap else "again", Rect2(x - 240, y + 42, 480, 58), "START RUN 2" if swap else "REMATCH", true, 23)
+		button("routes", Rect2(x - 240, y + 114, 480, 54), "MISSIONS", false, 21)
 
 	elif page == "result":
-		panel(Rect2(x - 320, y - 294, 640, 588), GLASS, 24, RIM)
-		label(Drive.MODES[sim.mode][0].to_upper(), x, y - 240, 18, LIME, true, 0.5)
-		label(sim.result.to_upper(), x, y - 180, 46, LIME if sim.won else ALERT, true, 0.5)
+		panel(Rect2(x - 320, y - 294, 640, 588), GLASS, 24, RIM, true)
+		label(str(MISSION_CATALOG[clampi(int(game.active_slot), 0, MISSION_CATALOG.size() - 1)][0]).to_upper(), x, y - 240, 18, accent, true, 0.5)
+		label(sim.result.to_upper(), x, y - 180, 46, accent if sim.won else alert_c, true, 0.5)
 		for s_i in 3:
 			star_shape(Vector2(x - 58 + s_i * 58, y - 130), 22.0, s_i < sim.stars)
 		label("%.2f s  •  %d KM/H  •  %d NEAR  •  %d HITS" % [sim.elapsed, roundi(sim.max_speed_kmh), sim.near_misses, sim.collisions], x, y - 82, 15, MUTED, true, 0.5)
-		var sub_info := "+%d CR EARNED  (+%d BONUS)" % [sim.reward, sim.bonus_credits]
+		var sub_info := "+%d CR EARNED  (+%d BONUS)" % [sim.reward, sim.bonus_credits] if sim.reward > 0 else "0 CR  (SHORT RUN)"
 		if game.last_daily_bonus > 0:
 			sub_info += "  •  +%d DAILY!" % game.last_daily_bonus
 		elif game.last_best_flag:
@@ -1338,19 +1677,27 @@ func menu() -> void:
 			label(" • ".join(sim.star_notes), x, y - 28, 12, CYAN, true, 0.5)
 		if sim.new_badges.size() > 0:
 			label("NEW BADGE UNLOCKED  (+%d)" % sim.new_badges.size(), x, y - 6, 13, AMBER, true, 0.5)
-		var has_next: bool = sim.won and sim.mode < Drive.TAXI
-		button("next_mode" if has_next else "again", Rect2(x - 248, y + 14, 496, 56), "NEXT MISSION" if has_next else "DRIVE AGAIN", true, 22)
-		button("again", Rect2(x - 248, y + 80, 240, 52), "RETRY", false, 19)
-		button("garage", Rect2(x + 8, y + 80, 240, 52), "GARAGE", false, 19)
-		button("routes", Rect2(x - 248, y + 144, 240, 50), "MISSIONS", false, 19)
-		button("title", Rect2(x + 8, y + 144, 240, 50), "TITLE", false, 19)
+		var has_next: bool = sim.won and int(game.active_slot) < MISSION_CATALOG.size() - 1 and int(game.active_slot) != 10 and int(game.active_slot) != 11
+		if has_next:
+			button("next_mode", Rect2(x - 248, y + 14, 496, 56), "NEXT MISSION", true, 22)
+			button("again", Rect2(x - 248, y + 80, 240, 52), "RETRY", false, 19)
+			button("garage", Rect2(x + 8, y + 80, 240, 52), "GARAGE", false, 19)
+			button("routes", Rect2(x - 248, y + 144, 240, 50), "MISSIONS", false, 19)
+			button("title", Rect2(x + 8, y + 144, 240, 50), "TITLE", false, 19)
+		else:
+			# Zero duplicate actions on failed runs or final mission!
+			button("again", Rect2(x - 248, y + 14, 496, 56), "DRIVE AGAIN", true, 22)
+			button("garage", Rect2(x - 248, y + 80, 240, 52), "GARAGE", false, 19)
+			button("routes", Rect2(x + 8, y + 80, 240, 52), "MISSIONS", false, 19)
+			button("badges", Rect2(x - 248, y + 144, 240, 50), "BADGES", false, 19)
+			button("title", Rect2(x + 8, y + 144, 240, 50), "TITLE", false, 19)
 		label("Progress saved locally  •  Condition %d%%  •  Offline" % sim.condition, x, y + 238, 14, MUTED, false, 0.5)
 
 	else: # pause
-		panel(Rect2(x - 290, y - 278, 580, 556), GLASS, 24, RIM)
-		label("DOCTRATE  /  DRIVING", x, y - 224, 17, LIME, true, 0.5)
+		panel(Rect2(x - 290, y - 278, 580, 556), GLASS, 24, RIM, true)
+		label("DOCTRATE  /  DRIVING", x, y - 224, 17, accent, true, 0.5)
 		label("PAUSED", x, y - 156, 52, WHITE, true, 0.5)
-		label("%s   •   %d CR   •   ★ %d" % [Drive.MODES[sim.mode][0], game.credits, game.total_stars()], x, y - 114, 18, MUTED, false, 0.5)
+		label("%s   •   %d CR   •   ★ %d" % [str(MISSION_CATALOG[clampi(int(game.active_slot), 0, MISSION_CATALOG.size() - 1)][0]), game.credits, game.total_stars()], x, y - 114, 18, MUTED, false, 0.5)
 		button("resume", Rect2(x - 236, y - 82, 472, 60), "RESUME", true, 24)
 		button("routes", Rect2(x - 236, y - 8, 228, 56), "MISSIONS", false, 20)
 		button("garage", Rect2(x + 8, y - 8, 228, 56), "GARAGE", false, 20)

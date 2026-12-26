@@ -1,21 +1,21 @@
-# Brag Plan: Doctrate Driving v2.0
+# Brag Plan: Doctrate Driving v4.1.1
 
 ## What is this app?
 Doctrate Driving is a completely free, offline Android 3D arcade driving game built with Godot 4.7.2 and tuned on a Google Pixel 3a XL — zero ads, zero accounts, zero internet permission.
 
 ## The angle
-Mobile driving games are usually buried in pop-up ads, stamina bars, and forced logins. Doctrate Driving v2.0 ships 12 modes, 6 vehicles, dynamic rain, cockpit GPS, and 6-bus procedural audio in a single 27 MB offline APK.
+Mobile driving games are usually buried in pop-up ads, stamina bars, and forced logins. Doctrate Driving v4.1.1 ships a streaming 2D city grid (real 4-way junctions, PRND shifter, traffic lights, turn arrows), 14 modes, 6 vehicles, dynamic rain, 120/144 Hz display pacing, and 6-bus procedural audio in a single ~41 MiB offline APK.
 
 ## Hook (first 2-3 seconds)
 Open sunset boulevard screenshot (`title.png`) from the real Pixel 3a XL with `Barlow Condensed ExtraBold Italic` slamming in: **DOCTRATE DRIVING** / *Zero ads. Zero accounts. 100% offline.*
 
 ## Key moments (the middle)
-- **12 Modes**: Real `missions.png` grid highlighting Coastal Run, Downtown lights, Parking bays, Heavy Haul, Hot Pursuit, Taxi Fare, Free Drive, and 2P Pass & Play Duel.
+- **14 Modes**: Real `missions.png` `7×2` grid highlighting City Turn, Broken Brake, Drift King, Hot Pursuit, Parking bays, Heavy Haul, VIP Escort, Free Drive, and 2P Duel.
 - **Garage 2.0**: Real `garage-rain.png` live showroom with 6 cars, stat bars, cyan underglow, license plates, and 3D rain.
-- **Action Montage**: Three live Pixel 3a XL shots — Cockpit 2.0 with live top-right GPS & wing mirrors (`cockpit-gps.png`), Night Expressway Hot Pursuit (`night-pursuit.png`), and Canyon Dusk `TITAN FREIGHT` (`canyon-truck.png`).
+- **Action Montage**: Three live Pixel 3a XL shots — 4-Way City Turn at `60 FPS` (`city-turn.png`), Night City Grid Hot Pursuit (`night-pursuit.png`), and Canyon Dusk Time Trial (`canyon-dusk.png`).
 
 ## Outro / punchline
-Sharp brand end-card on `#0a0f17` with lime accent glow, app icon (`icon.svg`), **DOCTRATE DRIVING v2.0**, `Godot 4.7 · Android ARM64 · Verified on Pixel 3a XL`, and `FREE & OFFLINE — APK IN REPO`.
+Sharp brand end-card on `#0a0f17` with lime accent glow, app icon (`icon.svg`), **DOCTRATE DRIVING v4.1**, `Godot 4.7 · 120/144 Hz Ready · Pixel 3a XL (60 FPS City)`, and `FREE & OFFLINE — APK IN REPO`.
 
 ## User flow worth showing
 Title launch → Pick one of 12 modes → Customize in live rain Garage 2.0 → Drive from Cockpit/Chase/Truck across 4 biomes.
@@ -38,7 +38,7 @@ Title launch → Pick one of 12 modes → Customize in live rain Garage 2.0 → 
 - Strongest visual element: High-contrast Volt Lime racing HUD accents over real Sunset Coast / Night Expressway / Canyon Dusk Adreno 615 renders.
 
 ## Share copy (draft)
-Built Doctrate Driving v2.0 — a completely offline Android 3D driving game in Godot 4.7 with 12 modes, 6 cars, dynamic rain, cockpit GPS, and procedural 6-bus synthwave audio. Zero ads, zero accounts, one 27 MB APK verified on a Pixel 3a XL.
+Built Doctrate Driving v4.1.1 — a completely offline Android 3D driving game in Godot 4.7 with a streaming 2D city grid (real 4-way junctions, PRND shifter, traffic lights, turn arrows), 14 modes, Broken Brake, Drift King, 6 cars, dynamic rain, 120/144 Hz support, and 6-bus procedural audio. Zero ads, zero accounts, one ~41 MiB APK running at 55–60 FPS in city mode on a Pixel 3a XL.
 
 ## Audio direction
 - Role: Punchy upbeat bed with restrained SFX on scene arrivals and logo payoff

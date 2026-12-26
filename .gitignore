@@ -1,6 +1,8 @@
 .godot/
 build/
 brag-output/composition/
+docs/**/*.import
+brag-output/*.import
 *.keystore
 *.jks
 *.apk

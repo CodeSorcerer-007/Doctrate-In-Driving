@@ -1,6 +1,6 @@
 extends Node
 
-# Original 6-bus procedural audio & adaptive synthwave music engine (zero external assets).
+# Original 6-bus procedural audio & 16-second 4-section synthwave cruise soundtrack (zero external assets).
 const RATE := 22050
 
 var music := AudioStreamPlayer.new()
@@ -31,6 +31,10 @@ var master_vol := 0.85
 var music_vol := 0.45
 var engine_vol := 0.78
 var sfx_vol := 0.85
+var ambience_vol := 0.72
+var ui_vol := 0.85
+var muted := false
+var _bg_muted := false
 var last_pitch_base := 1.0
 var _duck := 1.0
 var _last_music_out := -1.0
@@ -52,7 +56,7 @@ func _ready() -> void:
 		p.bus = &"SFX"
 		p.max_polyphony = 3
 
-	music.stream = _make_cruise_music(RATE * 4)
+	music.stream = _make_cruise_music(RATE * 16)
 	motor.stream = _make_engine_loop(RATE)
 	screech.stream = _make_screech_loop(RATE, rng)
 	wind.stream = _make_wind_loop(RATE, rng)
@@ -64,7 +68,7 @@ func _ready() -> void:
 	sfx_impact.stream = _make_impact(int(RATE * 0.44), rng)
 	sfx_ui.stream = _make_tone_burst(int(RATE * 0.052), 780.0, 1080.0, 42.0)
 	sfx_horn.stream = _make_horn(int(RATE * 0.34))
-	sfx_shift.stream = _make_shift(int(RATE * 0.09), rng)
+	sfx_shift.stream = _make_shift(int(RATE * 0.11), rng)
 	sfx_tick.stream = _make_tone_burst(int(RATE * 0.032), 1180.0, 620.0, 75.0)
 	sfx_chime.stream = _make_chime(int(RATE * 0.28), [587.3, 880.0, 1174.6])
 	sfx_win.stream = _make_chime(int(RATE * 0.72), [523.25, 659.25, 783.99, 1046.5])
@@ -80,15 +84,19 @@ func _ready() -> void:
 		add_child(p)
 	apply_volumes()
 
+func pause_for_bg(bg: bool) -> void:
+	_bg_muted = bg
+	apply_volumes()
+
 func apply_volumes() -> void:
-	# Perceptual squared slider curve -> dB, mute at 0 per audio-design best practices!
-	_set_bus(&"Master", master_vol)
+	var eff_master := 0.0 if (muted or _bg_muted) else master_vol
+	_set_bus(&"Master", eff_master)
 	_last_music_out = music_vol * _duck
 	_set_bus(&"Music", _last_music_out)
 	_set_bus(&"Engine", engine_vol)
 	_set_bus(&"SFX", sfx_vol)
-	_set_bus(&"UI", sfx_vol)
-	_set_bus(&"Ambience", sfx_vol * 0.72)
+	_set_bus(&"UI", ui_vol)
+	_set_bus(&"Ambience", ambience_vol)
 
 func _set_bus(bus_name: StringName, val: float) -> void:
 	var idx := AudioServer.get_bus_index(bus_name)
@@ -119,26 +127,40 @@ func _pcm(samples: PackedFloat32Array, looped: bool) -> AudioStreamWAV:
 	return s
 
 func _make_cruise_music(n: int) -> AudioStreamWAV:
-	# Warm original 120 BPM coastal synthwave loop (Fmaj7 -> Dm7 -> Bbmaj7 -> Csus4)
+	# Rich 16-second 4-section coastal synthwave loop (Fmaj7 - Dm7 - Bbmaj7 - Csus4 with arp & groove)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
 	var chords := [
-		[174.61, 220.00, 261.63, 329.63],
-		[146.83, 174.61, 220.00, 261.63],
-		[116.54, 146.83, 174.61, 220.00],
-		[130.81, 174.61, 196.00, 261.63],
+		[174.61, 220.00, 261.63, 329.63], # Fmaj7
+		[146.83, 174.61, 220.00, 261.63], # Dm7
+		[116.54, 146.83, 174.61, 220.00], # Bbmaj7
+		[130.81, 174.61, 196.00, 261.63], # Csus4
+		[174.61, 220.00, 261.63, 349.23], # F6/9
+		[164.81, 196.00, 246.94, 293.66], # Em7
+		[146.83, 174.61, 220.00, 261.63], # Dm7
+		[130.81, 164.81, 196.00, 246.94], # Cmaj7
 	]
 	for i in n:
 		var t := float(i) / float(RATE)
-		var bar := int(floor(t)) % 4
+		var bar := int(floor(t * 0.5)) % 8 # 2s per chord = 16s full progression
+		var sec := int(floor(t / 4.0)) % 4 # 4 sections!
 		var ch: Array = chords[bar]
 		var beat := fmod(t * 2.0, 1.0)
+		var eighth := fmod(t * 4.0, 1.0)
+		var arp_idx := int(floor(t * 4.0)) % 4
 		var pad := 0.0
 		for f in ch:
-			pad += sin(TAU * float(f) * t) * 0.045
-		var bass := (sin(TAU * float(ch[0]) * 0.5 * t) * 0.14) * exp(-beat * 3.8)
-		var pulse := sin(TAU * float(ch[2]) * 2.0 * t) * 0.032 * exp(-fmod(t * 4.0, 1.0) * 14.0)
-		buf[i] = (pad + bass + pulse) * 0.92
+			pad += (sin(TAU * float(f) * t) + 0.25 * sin(TAU * float(f) * 1.003 * t)) * 0.036
+		var bass_env := exp(-beat * (3.6 if sec != 2 else 2.8))
+		var bass_oct := 0.5 if (sec != 2 or int(floor(t * 2.0)) % 2 == 0) else 1.0
+		var bass := (sin(TAU * float(ch[0]) * bass_oct * t) + 0.35 * sin(TAU * float(ch[0]) * bass_oct * 2.0 * t)) * (0.11 if sec > 0 else 0.08) * bass_env
+		var arp := 0.0
+		if sec == 1 or sec == 2:
+			arp = sin(TAU * float(ch[arp_idx]) * 2.0 * t) * 0.038 * exp(-eighth * 11.0)
+		elif sec == 3:
+			arp = sin(TAU * float(ch[3 - arp_idx]) * 2.0 * t) * 0.025 * exp(-eighth * 7.5)
+		var shimmer := sin(TAU * float(ch[3]) * 2.0 * t) * 0.018 * (0.5 + 0.5 * sin(t * 1.2))
+		buf[i] = (pad + bass + arp + shimmer) * 0.88
 	return _pcm(buf, true)
 
 func _make_engine_loop(n: int) -> AudioStreamWAV:
@@ -147,8 +169,8 @@ func _make_engine_loop(n: int) -> AudioStreamWAV:
 	for i in n:
 		var t := float(i) / float(RATE)
 		var ph := TAU * 44.0 * t + 0.08 * sin(TAU * 11.0 * t)
-		var v := sin(ph) * 0.34 + sin(ph * 2.0) * 0.28 + sin(ph * 3.0) * 0.14 + sin(ph * 4.0) * 0.08 + sin(ph * 6.0) * 0.04
-		buf[i] = v * (0.90 + 0.10 * sin(ph * 0.5))
+		var v := sin(ph) * 0.34 + sin(ph * 2.0) * 0.28 + sin(ph * 3.0) * 0.14 + sin(ph * 4.0) * 0.08 + sin(ph * 6.0) * 0.045
+		buf[i] = v * (0.88 + 0.12 * sin(ph * 0.5))
 	return _pcm(buf, true)
 
 func _make_screech_loop(n: int, rng: RandomNumberGenerator) -> AudioStreamWAV:
@@ -235,7 +257,8 @@ func _make_shift(n: int, rng: RandomNumberGenerator) -> AudioStreamWAV:
 	buf.resize(n)
 	for i in n:
 		var t := float(i) / float(RATE)
-		buf[i] = (sin(TAU * 165.0 * t) * 0.45 + rng.randf_range(-0.3, 0.3)) * exp(-36.0 * t)
+		var pop := sin(TAU * (145.0 - 65.0 * t) * t) * 0.52
+		buf[i] = (pop + rng.randf_range(-0.32, 0.32)) * exp(-30.0 * t)
 	return _pcm(buf, false)
 
 func _make_shutter(n: int, rng: RandomNumberGenerator) -> AudioStreamWAV:
@@ -343,6 +366,18 @@ func handle_event(ev: Dictionary) -> void:
 			sfx_beep.play()
 		"red_light":
 			sfx_alert.play()
+		"perfect_turn":
+			sfx_chime.pitch_scale = 1.18 + float(ev.get("combo", 1)) * 0.06
+			sfx_chime.play()
+		"good_turn", "drift_bank":
+			sfx_chime.pitch_scale = 1.02
+			sfx_chime.play()
+		"submission":
+			sfx_badge.pitch_scale = 1.12
+			sfx_badge.play()
+		"reroute", "warn":
+			sfx_beep.pitch_scale = 0.72
+			sfx_beep.play()
 		"win":
 			sfx_win.play()
 		"fail":

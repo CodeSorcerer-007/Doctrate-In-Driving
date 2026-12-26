@@ -87,12 +87,54 @@ func _initialize() -> void:
 		if mode in [Drive.CLOCK, Drive.DUEL]:
 			check(d.ghost_samples.size() > 10, "ghost recorded " + Drive.MODES[mode][0])
 
-	# 2. Verify all 3 parking stages + Rain weather completion
+	# 2. Verify all 3 parking stages (enforcing reverse for stage 1!) + Rain weather completion
 	for st in Drive.PARK_STAGES.size():
-		var dp := drive_smart(Drive.PARK, true, st)
-		check(dp.won, "parking stage " + str(st))
+		var dp: Drive
+		if st == 1:
+			# Test reverse-bay enforcement: forward stop must NOT win; reverse entry MUST win!
+			var cheat := Drive.new()
+			cheat.start(Drive.PARK, -1, 1)
+			cheat.s = cheat.goal_distance()
+			cheat.x = cheat.park_target_x()
+			cheat.speed = 0.0
+			cheat.started = true
+			cheat.check_objective(DT, false)
+			check(not cheat.won, "reverse bay rejects forward-only stop")
+			dp = Drive.new()
+			dp.start(Drive.PARK, -1, 1)
+			dp.s = dp.goal_distance() + 2.0
+			dp.x = dp.park_target_x()
+			dp.speed = -2.0
+			dp.started = true
+			dp.step(DT, 0.0, false, true)
+			dp.s = dp.goal_distance()
+			dp.speed = 0.0
+			dp.check_objective(DT, false)
+			check(dp.park_reversed and dp.won, "reverse bay accepts reverse entry")
+		else:
+			dp = drive_smart(Drive.PARK, true, st)
+			check(dp.won, "parking stage " + str(st))
 	var drain := drive_smart(Drive.HIGHWAY, true, 0, -1, 1)
 	check(drain.won, "highway completes in rain")
+
+	# 2b. Verify cross-traffic collision & Hot Pursuit short-fail exploit fix
+	var xcol := Drive.new()
+	xcol.start(Drive.CITY)
+	xcol.started = true
+	xcol.s = float(xcol.cross_traffic[0].s)
+	xcol.x = 0.0
+	xcol.speed = 15.0
+	xcol.cross_traffic[0].x = 0.0
+	xcol.update_cross_traffic(DT, xcol.vspec())
+	check(xcol.collisions >= 1, "cross traffic collides on overlap")
+
+	var afk := Drive.new()
+	afk.start(Drive.PURSUIT)
+	afk.started = true
+	afk.elapsed = 4.0
+	afk.distance_total = 40.0
+	afk.finish(false, "Caught by patrol")
+	check(afk.reward == 0, "short idle fail gives 0 CR")
 
 	# 3. Verify failure conditions
 	for mode in [Drive.PARK, Drive.ECO, Drive.CLOCK, Drive.TRUCK, Drive.PURSUIT, Drive.LANE]:

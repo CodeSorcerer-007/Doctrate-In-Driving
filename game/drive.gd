@@ -6,6 +6,7 @@ const FIRST_INTERSECTION := 95.0
 const INTERSECTION_STEP := 200.0
 const LIGHT_CYCLE := 18.0
 const SPEED_CAMS := [280.0, 680.0, 1020.0]
+const MAX_GHOST_SAMPLES := 600
 
 enum { HIGHWAY, CITY, LANE, PARK, ECO, SPEED, CLOCK, TRUCK, PURSUIT, TAXI, FREE, DUEL }
 enum { BIOME_COAST, BIOME_METRO, BIOME_NIGHT, BIOME_CANYON }
@@ -13,11 +14,11 @@ enum { BIOME_COAST, BIOME_METRO, BIOME_NIGHT, BIOME_CANYON }
 const BIOMES := [
 	{
 		"name": "Sunset Coast",
-		"fog_color": Color(1.0, 0.74, 0.56),
+		"fog_color": Color(1.0, 0.72, 0.48),
 		"sun_dir": Vector3(-0.51, 0.175, -1.0),
-		"sun_tint": Color(1.0, 0.85, 0.62),
-		"ambient_tint": Color(0.42, 0.45, 0.56),
-		"fog_density": 0.0036,
+		"sun_tint": Color(1.0, 0.84, 0.58),
+		"ambient_tint": Color(0.42, 0.46, 0.58),
+		"fog_density": 0.0034,
 		"wetness": 0.24,
 		"night_amt": 0.0,
 		"curve_amp": 12.0,
@@ -26,11 +27,11 @@ const BIOMES := [
 	},
 	{
 		"name": "Metro Downtown",
-		"fog_color": Color(0.76, 0.84, 0.94),
-		"sun_dir": Vector3(-0.38, 0.48, -0.82),
-		"sun_tint": Color(1.0, 0.96, 0.88),
-		"ambient_tint": Color(0.50, 0.54, 0.62),
-		"fog_density": 0.0028,
+		"fog_color": Color(0.66, 0.82, 0.98),
+		"sun_dir": Vector3(-0.46, 0.44, -0.78),
+		"sun_tint": Color(1.0, 0.93, 0.78),
+		"ambient_tint": Color(0.36, 0.46, 0.62),
+		"fog_density": 0.0024,
 		"wetness": 0.14,
 		"night_amt": 0.0,
 		"curve_amp": 0.0,
@@ -39,12 +40,12 @@ const BIOMES := [
 	},
 	{
 		"name": "Night Expressway",
-		"fog_color": Color(0.08, 0.09, 0.18),
+		"fog_color": Color(0.08, 0.09, 0.20),
 		"sun_dir": Vector3(-0.44, 0.28, -1.0),
 		"sun_tint": Color(0.66, 0.78, 1.0),
-		"ambient_tint": Color(0.24, 0.27, 0.40),
-		"fog_density": 0.0040,
-		"wetness": 0.68,
+		"ambient_tint": Color(0.24, 0.27, 0.42),
+		"fog_density": 0.0038,
+		"wetness": 0.72,
 		"night_amt": 1.0,
 		"curve_amp": 10.0,
 		"curve_amp2": 4.0,
@@ -52,11 +53,11 @@ const BIOMES := [
 	},
 	{
 		"name": "Canyon Dusk",
-		"fog_color": Color(0.96, 0.62, 0.42),
+		"fog_color": Color(0.98, 0.58, 0.36),
 		"sun_dir": Vector3(-0.58, 0.14, -1.0),
-		"sun_tint": Color(1.0, 0.70, 0.44),
-		"ambient_tint": Color(0.45, 0.36, 0.40),
-		"fog_density": 0.0034,
+		"sun_tint": Color(1.0, 0.68, 0.40),
+		"ambient_tint": Color(0.46, 0.34, 0.38),
+		"fog_density": 0.0032,
 		"wetness": 0.10,
 		"night_amt": 0.12,
 		"curve_amp": 16.0,
@@ -65,12 +66,13 @@ const BIOMES := [
 	},
 ]
 
+# Rebalanced vehicle lineup (Kodiak X & Solara RS feel meaningfully rewarding vs Azure GT!)
 const VEHICLES := [
 	{"id": "coupe",  "name": "Azure GT",    "class": "Sport Coupe",   "price": 0,   "vmax": 46.5, "accel": 8.8,  "brake": 16.2, "grip": 1.02, "eco": 1.00, "armor": 1.00, "width": 1.92, "length": 4.50, "pitch": 1.00, "truck": false, "patrol": false},
-	{"id": "hatch",  "name": "Solara RS",   "class": "Agile Compact", "price": 250, "vmax": 41.0, "accel": 8.0,  "brake": 18.6, "grip": 1.24, "eco": 1.34, "armor": 0.90, "width": 1.80, "length": 3.90, "pitch": 1.18, "truck": false, "patrol": false},
-	{"id": "suv",    "name": "Kodiak X",    "class": "Luxury SUV",    "price": 450, "vmax": 43.5, "accel": 7.8,  "brake": 15.4, "grip": 0.95, "eco": 0.88, "armor": 1.48, "width": 2.08, "length": 4.82, "pitch": 0.82, "truck": false, "patrol": false},
-	{"id": "truck",  "name": "Titan Haul",  "class": "Cargo Truck",   "price": 550, "vmax": 30.5, "accel": 5.5,  "brake": 13.0, "grip": 0.76, "eco": 0.78, "armor": 1.88, "width": 2.24, "length": 6.45, "pitch": 0.56, "truck": true,  "patrol": false},
-	{"id": "police", "name": "Spectre PD",  "class": "Interceptor",   "price": 680, "vmax": 52.0, "accel": 10.2, "brake": 18.8, "grip": 1.18, "eco": 0.90, "armor": 1.32, "width": 1.96, "length": 4.55, "pitch": 1.10, "truck": false, "patrol": true},
+	{"id": "hatch",  "name": "Solara RS",   "class": "Agile Compact", "price": 250, "vmax": 41.5, "accel": 8.4,  "brake": 18.8, "grip": 1.24, "eco": 1.34, "armor": 0.92, "width": 1.80, "length": 3.90, "pitch": 1.18, "truck": false, "patrol": false},
+	{"id": "suv",    "name": "Kodiak X",    "class": "Luxury SUV",    "price": 450, "vmax": 45.2, "accel": 8.5,  "brake": 16.4, "grip": 1.04, "eco": 0.92, "armor": 1.56, "width": 2.08, "length": 4.82, "pitch": 0.82, "truck": false, "patrol": false},
+	{"id": "truck",  "name": "Titan Haul",  "class": "Cargo Truck",   "price": 550, "vmax": 31.0, "accel": 5.8,  "brake": 13.5, "grip": 0.78, "eco": 0.80, "armor": 1.92, "width": 2.24, "length": 6.45, "pitch": 0.56, "truck": true,  "patrol": false},
+	{"id": "police", "name": "Spectre PD",  "class": "Interceptor",   "price": 680, "vmax": 52.0, "accel": 10.2, "brake": 18.8, "grip": 1.18, "eco": 0.90, "armor": 1.34, "width": 1.96, "length": 4.55, "pitch": 1.10, "truck": false, "patrol": true},
 	{"id": "super",  "name": "Vortex GT-R", "class": "Hyper Coupe",   "price": 850, "vmax": 56.0, "accel": 11.2, "brake": 20.0, "grip": 1.30, "eco": 0.82, "armor": 0.96, "width": 2.00, "length": 4.60, "pitch": 1.32, "truck": false, "patrol": false},
 ]
 
@@ -169,6 +171,8 @@ var last_cam_idx := -1
 var last_checkpoint := 0
 var next_park_beep := 0.0
 var hitstop_req := 0.0
+var park_reversed := false
+var owned_truck_bonus := false
 
 var result := ""
 var won := false
@@ -180,7 +184,7 @@ var events := []
 var traffic := []
 var cross_traffic := []
 var cones := []
-var ghost_samples := [] # [{t, s, x, yaw}] recorded every 0.1s
+var ghost_samples := [] # [{t, s, x, yaw}] recorded every 0.1s (capped at MAX_GHOST_SAMPLES)
 var _ghost_acc := 0.0
 
 # Persistent career state
@@ -222,6 +226,9 @@ func goal_distance() -> float:
 
 func park_target_x() -> float:
 	return float(PARK_STAGES[clampi(park_stage, 0, PARK_STAGES.size() - 1)].x)
+
+func park_requires_reverse() -> bool:
+	return mode == PARK and bool(PARK_STAGES[clampi(park_stage, 0, PARK_STAGES.size() - 1)].reverse)
 
 func sync_condition() -> void:
 	condition = clampi(roundi((body_hp + engine_hp + tire_hp) / 3.0), 0, 100)
@@ -269,6 +276,7 @@ func start(id: int, override_biome := -1, stage := 0) -> void:
 	collisions = 0; near_misses = 0; combo = 0; combo_timer = 0.0
 	bonus_credits = 0; red_violations = 0; traps_hit = 0; draft_count = 0
 	last_red_idx = -1; last_cam_idx = -1; last_checkpoint = 0; next_park_beep = 0.0
+	park_reversed = false
 	result = ""; won = false; stars = 0; reward = 0
 	star_notes.clear(); new_badges.clear(); events.clear(); ghost_samples.clear()
 	_ghost_acc = 0.0
@@ -414,7 +422,9 @@ func finish(success: bool, message: String) -> void:
 	star_notes.clear()
 	if not success:
 		stars = 0
-		reward = 25 if mode != DUEL else 0
+		# Fix AFK/4s fail-farming exploit: only award consolation after real driving effort!
+		var meaningful := elapsed >= 10.0 or distance_total >= 250.0
+		reward = 25 if (mode != DUEL and meaningful) else 0
 		events.append({"type": "fail"})
 		return
 	if mode == DUEL:
@@ -431,7 +441,7 @@ func finish(success: bool, message: String) -> void:
 		HIGHWAY: bonus_ok = elapsed <= 28.5 or near_misses >= 2
 		CITY:    bonus_ok = red_violations == 0 and elapsed <= 45.0
 		LANE:    bonus_ok = elapsed <= 20.5
-		PARK:    bonus_ok = elapsed <= 22.0 and absf(x - park_target_x()) < 0.36
+		PARK:    bonus_ok = elapsed <= (28.0 if park_requires_reverse() else 22.0) and absf(x - park_target_x()) < 0.36
 		ECO:     bonus_ok = fuel >= 0.32
 		SPEED:   bonus_ok = max_speed_kmh >= 160.0
 		CLOCK:   bonus_ok = elapsed <= 24.5
@@ -443,7 +453,10 @@ func finish(success: bool, message: String) -> void:
 		stars += 1
 		star_notes.append("Master target")
 	var diff_mult: float = [0.9, 1.0, 1.25][clampi(difficulty, 0, 2)]
-	reward = int((100 + stars * 45 + bonus_credits + (35 if collisions == 0 else 0)) * diff_mult)
+	var haul_mult := 1.35 if (mode == TRUCK and owned_truck_bonus) else 1.0
+	reward = int((100 + stars * 45 + bonus_credits + (35 if collisions == 0 else 0)) * diff_mult * haul_mult)
+	if haul_mult > 1.0:
+		star_notes.append("Owned Titan +35%")
 	events.append({"type": "win", "stars": stars})
 
 func hit(severity := 1.0) -> void:
@@ -458,11 +471,12 @@ func hit(severity := 1.0) -> void:
 	if sp > 14.0:
 		hitstop_req = 0.045
 	var armor: float = float(vspec().armor)
-	var dmg := clampi(int((sp * 0.44 * severity + 2.0) / armor), 2, 18)
+	# Gentler single-crash wear (~7-10% average instead of punishing -17% in one scrape)
+	var dmg := clampi(int((sp * 0.30 * severity + 1.5) / armor), 2, 14)
 	if mode != DUEL:
 		body_hp = maxi(body_hp - dmg, 0)
-		engine_hp = maxi(engine_hp - int(dmg * 0.55), 0)
-		tire_hp = maxi(tire_hp - int(dmg * 0.45), 0)
+		engine_hp = maxi(engine_hp - int(dmg * 0.50), 0)
+		tire_hp = maxi(tire_hp - int(dmg * 0.42), 0)
 		sync_condition()
 	comfort = maxf(0.0, comfort - 22.0 * severity)
 	cargo_hp = maxf(0.0, cargo_hp - 36.0 * severity)
@@ -514,7 +528,6 @@ func step(dt: float, steer: float, gas: bool, brake: bool, hbrake := false, use_
 	var prev_speed := speed
 	var was_nitro := nitro_active
 
-	# Check slipstream drafting behind traffic ahead!
 	var drafting := false
 	if speed * 3.6 >= 82.0 and not reverse:
 		for car in traffic:
@@ -556,7 +569,6 @@ func step(dt: float, steer: float, gas: bool, brake: bool, hbrake := false, use_
 	var target_pitch := clampf(-(speed - prev_speed) / maxf(0.001, dt) * 0.0068, -0.08, 0.07)
 	body_pitch = lerpf(body_pitch, target_pitch, 1.0 - exp(-dt * 9.0))
 
-	# Comfort & cargo gentle jerk tracking
 	if mode == TAXI and (braking and absf(speed) > 14.0 or absf(slip) > 0.55):
 		comfort = maxf(0.0, comfort - dt * 11.0)
 	if mode == TRUCK and (absf(slip) > 0.45 or on_rumble):
@@ -580,7 +592,9 @@ func step(dt: float, steer: float, gas: bool, brake: bool, hbrake := false, use_
 	distance_total += maxf(0.0, s - old_s)
 	max_speed_kmh = maxf(max_speed_kmh, absf(speed) * 3.6)
 
-	# Shoulder rumble strip detection!
+	if mode == PARK and speed < -0.15 and absf(s - goal_distance()) < 18.0:
+		park_reversed = true
+
 	on_rumble = absf(x) > 5.72 and absf(speed) > 4.5 and mode != PARK
 	if on_rumble:
 		trauma = maxf(trauma, 0.16)
@@ -607,14 +621,13 @@ func step(dt: float, steer: float, gas: bool, brake: bool, hbrake := false, use_
 		else:
 			yaw = 0.0
 
-	# Record Ghost sample every 0.1s
 	_ghost_acc += dt
-	if _ghost_acc >= 0.1 and mode in [CLOCK, DUEL]:
+	if _ghost_acc >= 0.1 and mode in [CLOCK, DUEL] and ghost_samples.size() < MAX_GHOST_SAMPLES:
 		_ghost_acc = 0.0
 		ghost_samples.append({"t": elapsed, "s": s, "x": x, "yaw": yaw})
 
 	update_traffic(dt, spec)
-	update_cross_traffic(dt)
+	update_cross_traffic(dt, spec)
 	update_cones(dt)
 	check_intersections()
 	check_speed_cams()
@@ -715,10 +728,12 @@ func update_traffic(dt: float, spec: Dictionary) -> void:
 			nitro = minf(1.0, nitro + 0.16)
 			events.append({"type": "near_miss", "combo": combo, "gain": gain})
 
-func update_cross_traffic(dt: float) -> void:
+func update_cross_traffic(dt: float, spec := {}) -> void:
+	var half_p_len: float = float(spec.get("length", 4.5)) * 0.5
+	var half_p_wid: float = float(spec.get("width", 1.92)) * 0.5
 	for ct in cross_traffic:
 		var st := light_state_at(elapsed + float(ct.idx) * 4.5)
-		if st == 2: # Cross traffic moves across when player has RED light!
+		if st == 2:
 			ct.x = float(ct.x) + float(ct.dir) * float(ct.v) * dt
 			if absf(float(ct.x)) > 26.0:
 				ct.x = -24.0 * float(ct.dir)
@@ -727,6 +742,12 @@ func update_cross_traffic(dt: float) -> void:
 				ct.x = float(ct.x) + float(ct.dir) * float(ct.v) * 1.3 * dt
 			else:
 				ct.x = -22.0 * float(ct.dir)
+		# Real bounding-box collision detection for perpendicular cross traffic!
+		var dx := absf(float(ct.x) - x)
+		var ds := absf(float(ct.s) - s)
+		if dx < half_p_wid + 2.15 and ds < half_p_len + 0.96 and absf(speed) > 1.0:
+			hit(1.1)
+			s = float(ct.s) - (half_p_len + 1.05) if s <= float(ct.s) else float(ct.s) + (half_p_len + 1.05)
 
 func update_cones(dt: float) -> void:
 	for cn in cones:
@@ -798,7 +819,8 @@ func check_objective(dt: float, power: bool) -> void:
 				var urgency := clampf(1.0 - d_long / 22.0, 0.0, 1.0)
 				next_park_beep = elapsed + lerpf(0.62, 0.14, urgency)
 				events.append({"type": "park_beep", "urgency": urgency, "aligned": aligned})
-			if aligned and absf(speed) < 0.22:
+			var rev_ok := (not park_requires_reverse()) or park_reversed
+			if aligned and rev_ok and absf(speed) < 0.22:
 				finish(true, "Perfect park")
 			elif s > goal + 55.0:
 				finish(false, "Missed the bay")
