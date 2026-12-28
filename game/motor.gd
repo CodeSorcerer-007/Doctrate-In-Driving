@@ -34,6 +34,8 @@ var sfx_vol := 0.85
 var ambience_vol := 0.72
 var ui_vol := 0.85
 var muted := false
+var music_muted := false
+var sfx_muted := false
 var _bg_muted := false
 var last_pitch_base := 1.0
 var _duck := 1.0
@@ -92,12 +94,12 @@ func pause_for_bg(bg: bool) -> void:
 func apply_volumes() -> void:
 	var eff_master := 0.0 if (muted or _bg_muted) else master_vol
 	_set_bus(&"Master", eff_master)
-	_last_music_out = music_vol * _duck
+	_last_music_out = 0.0 if music_muted else (music_vol * _duck)
 	_set_bus(&"Music", _last_music_out)
-	_set_bus(&"Engine", engine_vol)
-	_set_bus(&"SFX", sfx_vol)
-	_set_bus(&"UI", ui_vol)
-	_set_bus(&"Ambience", ambience_vol)
+	_set_bus(&"Engine", 0.0 if sfx_muted else engine_vol)
+	_set_bus(&"SFX", 0.0 if sfx_muted else sfx_vol)
+	_set_bus(&"UI", 0.0 if sfx_muted else ui_vol)
+	_set_bus(&"Ambience", 0.0 if sfx_muted else ambience_vol)
 
 func _set_bus(bus_name: StringName, val: float) -> void:
 	var idx := AudioServer.get_bus_index(bus_name)
@@ -323,6 +325,8 @@ func _make_alert(n: int) -> AudioStreamWAV:
 	return _pcm(buf, false)
 
 func ui_click() -> void:
+	if sfx_muted or muted:
+		return
 	sfx_ui.pitch_scale = randf_range(0.95, 1.06)
 	sfx_ui.play()
 
@@ -379,6 +383,9 @@ func handle_event(ev: Dictionary) -> void:
 		"reroute", "warn":
 			sfx_beep.pitch_scale = 0.72
 			sfx_beep.play()
+		"brake_fail":
+			sfx_alert.pitch_scale = 0.78
+			sfx_alert.play()
 		"win":
 			sfx_win.play()
 		"fail":
@@ -386,7 +393,7 @@ func handle_event(ev: Dictionary) -> void:
 
 func update(rpm_val: float, speed_abs: float, slip_val: float, braking_hard: bool, on_rumble: bool, rain_amt: float, pitch_base: float, pursuit_gap: float, pursuit_active: bool, signal_dir: int, signal_blink: bool, paused: bool, dt: float) -> void:
 	_duck = lerpf(_duck, 1.0 if not paused else 0.52, 1.0 - exp(-dt * 4.5))
-	var m_out := music_vol * _duck
+	var m_out := 0.0 if music_muted else (music_vol * _duck)
 	if absf(m_out - _last_music_out) > 0.005:
 		_last_music_out = m_out
 		_set_bus(&"Music", m_out)
