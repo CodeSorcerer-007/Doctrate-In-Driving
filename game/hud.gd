@@ -1358,7 +1358,7 @@ func menu() -> void:
 		panel(Rect2(PAD, 24, 348, 88), GLASS, 16, RIM, true)
 		label("DOCTRATE", PAD + 22, 68, 42, WHITE, true)
 		label("DRIVING", PAD + 206, 68, 42, accent, true)
-		label("OFFLINE  •  VERSION 4.1", PAD + 24, 94, 14, MUTED, true)
+		label("OFFLINE  •  VERSION 4.2", PAD + 24, 94, 14, MUTED, true)
 
 		var dm: int = int(game.daily_mode())
 		var d_done: bool = game.is_daily_complete()

@@ -1,4 +1,4 @@
-# Doctrate Driving — v4.1.1
+# Doctrate Driving — v4.2.0
 
 <p align="center">
   <img src="docs/media/brag.gif" alt="Doctrate Driving v4.1 Launch Brag" width="760" />
@@ -8,36 +8,43 @@ An original, completely offline Android 3D driving game built with **Godot 4.7.2
 
 ## Download APK
 
-- **Android ARM64 (v4.1.1, versionCode 9, signed v2+v3, ~41.2 MiB / 43.2 MB):** [releases/Doctrate-Driving-v4.1.1.apk](releases/Doctrate-Driving-v4.1.1.apk)
+- **Android ARM64 (v4.2.0, versionCode 10, signed v2+v3, ~27.3 MiB / 28.6 MB):** [releases/Doctrate-Driving-v4.2.0.apk](releases/Doctrate-Driving-v4.2.0.apk)
 - **Full launch video (with audio, 1280×640 30 fps):** [brag-output/brag.mp4](brag-output/brag.mp4)
 
 > Requires Android 7.0+ (arm64-v8a) with OpenGL ES 3. No internet permission requested. Sideload APK is signed with a local dev keystore; supply your own production keystore via `GODOT_ANDROID_KEYSTORE_RELEASE_*` env vars before Play Store submission.
 
-## Screenshots (Google Pixel 3a XL)
+## Screenshots (v4.2.0 Desktop GTX 1650 `1280×720`, UI modals from v4.1.1)
 
-| Title & Sunset Coast (`env_map` Reflections) | Garage 2.0 (`ENV: RAIN` + 6 Cars) |
+| Title & Sunset Coast (v4.2.0 Reflections & Contact AO) | Garage 2.0 (`ENV: RAIN` + Recessed Calipers) |
 | :---: | :---: |
 | ![Title Screen](docs/screenshots/title.png) | ![Garage Rain Showroom](docs/screenshots/garage-rain.png) |
 
-| 4-Way City Turn (`60 FPS`, `PRND`, 3D Arrow) | Broken Brake (`60 FPS`, Shift `N` & Dodge) |
+| 4-Way City Turn (`PRND`, 3D Arrow, Clean Kerbs) | Broken Brake (Shift `N` & Dodge) |
 | :---: | :---: |
-| ![City Turn 60 FPS](docs/screenshots/city-turn.png) | ![Broken Brake City Mode](docs/screenshots/broken-brake.png) |
+| ![City Turn](docs/screenshots/city-turn.png) | ![Broken Brake City Mode](docs/screenshots/broken-brake.png) |
 
-| Night City Hot Pursuit (`58 FPS`) | Night City Drift King (`55 FPS`) |
+| Night City Hot Pursuit (Multi-Pane Storefronts) | Night City Drift King (Rain Puddles & Ripples) |
 | :---: | :---: |
 | ![Night City Hot Pursuit](docs/screenshots/night-pursuit.png) | ![Night City Drift King](docs/screenshots/drift-king.png) |
 
-| Parking Bay Approach (`CITY GPS` + `P` Lock) | Canyon Dusk Time Trial (`41 FPS`) |
+| Parking Bay Approach (`CITY GPS` + `P` Lock) | Canyon Dusk Time Trial (Natural Sandstone Arch) |
 | :---: | :---: |
 | ![City Parking Approach](docs/screenshots/parking-city.png) | ![Canyon Dusk](docs/screenshots/canyon-dusk.png) |
 
-| 14-Mode Missions Grid (`7×2`) | Sunset Coast Highway (`38 FPS`) |
+| 14-Mode Missions Grid (`7×2`) | Sunset Coast Highway (Cobalt Ocean & Headlands) |
 | :---: | :---: |
 | ![Missions Grid](docs/screenshots/missions.png) | ![Sunset Coast Highway](docs/screenshots/sunset-highway.png) |
 
 | Unlockable Badges (12 Total) | Tabbed Settings (`FPS LIMIT`, `VSYNC`, `COLORBLIND`) |
 | :---: | :---: |
 | ![Badges Modal](docs/screenshots/badges.png) | ![Tabbed Settings](docs/screenshots/settings.png) |
+
+## What's New in v4.2.0 (Realism & Rendering Pass)
+
+- **Grounded Lighting & Contact AO:** Fixed hard-cutoff red brake-light carpets behind vehicles with smooth twin-taillight Gaussian envelopes (`road.gdshader`, `city_prop.gdshader`), upgraded dual-zone chassis + 4-tire contact shadows (`vehicle.gd`), shifted underglow outward along side sills, and added zero-extra-draw gutter/tree/wall AO.
+- **Automotive Detail & Seam-Free Reflections:** Separated brake calipers onto the stationary steering `hub` tucked inside concave rim barrels (eliminating protruding spinning calipers), regenerated clean seamless `512×256` equirectangular IBL maps (`env_*.png`) with roughness-filtered `textureLod()` sampling (removing the rear-glass wrap seam and diagonal bands), gated rain beads strictly to live `rain_amt`, and added bus/van trim, pillars, louvers, and taillight bezels.
+- **City Grid Architecture & Z-Fighting Fixes:** Built non-overlapping roadbed cross quads and inset sidewalks behind proud corner kerbs, grounded awnings with support poles, upgraded street trees to asymmetric broadleaf canopies, added a distant skyline ring, regenerated `512×512` `facade_v4.png` with multi-pane storefronts and cell-hashed night windows (zero hollow border halos), replaced magenta puddle blotches with slate-indigo/sodium reflections, and shared **6 immutable traffic-light bulb materials** across all streamed tiles (cutting city frame time ~20% on desktop).
+- **Coast, Canyon & Leaner APK:** Calibrated charcoal asphalt contrast with dry-vs-wet puddle gating, deepened Sunset Coast ocean optics with distance-filtered waves and a tight golden sun path, sculpted rolling coastal headlands and a curved sandstone canyon arch with 4-tier pines, regenerated `clouds_v4.png` (`512×512`), `palm_shadow.png` (`256×256`), and `parking_pad.png` (`256×256`), raised desktop High preset to `MSAA_4X` (mobile stays `MSAA_DISABLED`), and excluded `docs/`, `brag-output/`, and `releases/` from the Android APK export (~27.3 MiB vs 41.2 MiB in v4.1.1).
 
 ## What's New in v4.x (Summary)
 
@@ -69,7 +76,22 @@ An original, completely offline Android 3D driving game built with **Godot 4.7.2
 - **6 Playable Vehicles (Garage 2.0 Showroom):** `Azure GT`, `Solara RS`, `Kodiak X`, `Titan Haul`, `Spectre PD`, and `Vortex GT-R` with stat bars, 8 metallic paints, 4 rim finishes, 5 underglow colors, 8 license plates, racing stripe toggle, `ENV` switcher (`SUNSET`, `DAY`, `NIGHT`, `RAIN`), 4 upgrade tracks (Lv 0–3), and per-component repairs.
 - **12 Badges, Accessibility & 6-Bus Audio:** Touch Wheel / Arrows / Tilt, Manual or Auto gear, Left-Handed swap, HUD Opacity slider, Camera Shake scale, Reduce Flash, Colorblind Mode (`OFF`, `Protanopia`, `Deuteranopia`, `Tritanopia`), FPS Counter, and `Master`/`Music`/`Engine`/`SFX`/`Ambience`/`UI` sliders + `MUTE ALL`.
 
-## Measured Performance (Google Pixel 3a XL, Adreno 615, `LOW 0.72×`)
+## Measured Performance
+
+### v4.2.0 Desktop (`NVIDIA GTX 1650`, `1280×720`, GL Compatibility, warmed-up 90-frame capture)
+
+| Scene | v4.1.1 Baseline (median / p95) | v4.2.0 (median / p95) | Change |
+| :--- | :---: | :---: | :---: |
+| Sunset Coast (`HIGH`, MSAA 4× in v4.2) | `6.88 ms` / `7.91 ms` | `6.50 ms` / `7.26 ms` | **-5.5%** median |
+| City Turn (`HIGH`, shared bulb mats) | `10.55 ms` / `11.88 ms` | `8.41 ms` / `8.88 ms` | **-20.3%** median |
+| Night Pursuit (`HIGH`) | `10.44 ms` / `11.25 ms` | `9.01 ms` / `10.40 ms` | **-13.7%** median |
+| Canyon Dusk (`HIGH`) | `6.91 ms` / `8.69 ms` | `6.66 ms` / `8.47 ms` | **-3.6%** median |
+| Garage Rain (`HIGH`) | `8.61 ms` / `9.65 ms` | `7.70 ms` / `8.91 ms` | **-10.6%** median |
+| Sunset Coast (`LOW` preset) | `6.93 ms` / `7.69 ms` | `6.54 ms` / `7.75 ms` | **-5.6%** median |
+
+### Historical v4.1.1 Android Baseline (Google Pixel 3a XL, Adreno 615, `LOW 0.72×`)
+
+> Note: v4.2.0 has not yet been re-benchmarked on physical Android hardware.
 
 | Metric | Value |
 | :--- | :--- |

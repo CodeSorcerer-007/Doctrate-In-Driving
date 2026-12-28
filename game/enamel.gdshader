@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled;
 
-// PEAK v4.0 Automotive Enamel Shader — Equirectangular Environment Reflections + Dual-Lobe Clearcoat!
+// Automotive Enamel Shader — Seam-Free Roughness-Filtered Equirectangular IBL + Dual-Lobe Clearcoat
 uniform sampler2D env_map : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec3 paint : source_color = vec3(0.07, 0.53, 1.0);
 uniform vec3 accent : source_color = vec3(0.76, 1.0, 0.29);
@@ -12,6 +12,7 @@ uniform vec3 sun_tint : source_color = vec3(1.0, 0.84, 0.60);
 uniform float fog_density = 0.0040;
 uniform float night_amt = 0.0;
 uniform float wetness = 0.0;
+uniform float rain_amt = 0.0;
 uniform float metallic = 0.86;
 uniform float damage = 0.0;
 uniform float stripe = 0.0;
@@ -30,11 +31,12 @@ vec3 aces(vec3 x) {
 	return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
 }
 
-vec3 sample_env(vec3 r) {
+// Explicit LOD eliminates the atan(x, -z) mipmap wrap seam right behind the rear glass!
+vec3 sample_env(vec3 r, float lod) {
 	vec3 d = normalize(r);
 	float u = atan(d.x, -d.z) * 0.15915494 + 0.5;
-	float v = 0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.31830989;
-	return texture(env_map, vec2(u, v)).rgb;
+	float v = clamp(0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.31830989, 0.01, 0.99);
+	return textureLod(env_map, vec2(u, v), lod).rgb;
 }
 
 void vertex() {
@@ -58,7 +60,7 @@ void fragment() {
 	float sun_dot = max(0.0, dot(n, sdir));
 	float hemi = n.y * 0.5 + 0.5;
 
-	// Fast dual-lobe specular highlights
+	// Energy-balanced dual-lobe specular highlights (prevents flat white roof blowout!)
 	float rs = max(0.0, dot(r, sdir));
 	float rs2 = rs * rs;
 	float rs4 = rs2 * rs2;
@@ -67,27 +69,31 @@ void fragment() {
 	float spec_base = rs8 * rs4;
 	float spec_coat = rs16 * rs16;
 
-	// Liquid-glossy real equirectangular environment reflection!
-	vec3 refl = sample_env(r);
-	float rain_bead = smoothstep(0.45, 0.88, wetness);
-	float wet_glint = rain_bead * smoothstep(0.96, 0.996, fract(sin(dot(floor(obj_pos.xz * 48.0), vec2(12.9898, 78.233))) * 43758.5453)) * max(n.y, 0.0);
+	// Raindrop micro-beads ONLY appear during actual rainfall (not dry Night!)
+	float rain_bead = smoothstep(0.18, 0.85, rain_amt);
+	float wet_glint = rain_bead * smoothstep(0.955, 0.995, fract(sin(dot(floor(obj_pos.xz * 52.0), vec2(12.9898, 78.233))) * 43758.5453)) * max(n.y, 0.0);
 
 	vec3 col = COLOR.rgb;
 	float code = COLOR.a;
 	float fog_scale = 1.0;
 
 	if (code < 0.22) {
-		// Deep smoked automotive glass with crisp HDR-like sky/building mirror reflection
-		vec3 tint_glass = vec3(0.008, 0.020, 0.042);
-		col = tint_glass + refl * (0.48 + 0.62 * fresnel) + sun_tint * spec_coat * 1.45;
-		col += vec3(0.85, 0.92, 1.0) * wet_glint * 0.14;
+		// Deep smoked automotive glass with seam-free mirror environment reflection
+		vec3 refl_g = sample_env(r, 0.35);
+		vec3 tint_glass = vec3(0.008, 0.018, 0.036);
+		col = tint_glass + refl_g * (0.40 + 0.58 * fresnel) + sun_tint * spec_coat * 1.15;
+		col += vec3(0.86, 0.93, 1.0) * wet_glint * 0.16;
 	} else if (code < 0.38) {
-		// Matte rubber / tire sidewall / forged carbon trim / wheel-well cavity
-		vec3 amb = mix(vec3(0.28, 0.30, 0.36), vec3(0.14, 0.16, 0.24), night_amt);
-		col = col * (amb + sun_tint * sun_dot * 0.62 + hemi * 0.18);
-		col += refl * (0.05 + 0.08 * wetness) * fresnel;
+		// Satin rubber tires / tire sidewalls / forged carbon trim / wheel-well cavity
+		vec3 refl_t = sample_env(r, 2.8);
+		vec3 amb = mix(vec3(0.32, 0.34, 0.40), vec3(0.16, 0.18, 0.26), night_amt);
+		float tyre_ao = smoothstep(-0.02, 0.45, obj_pos.y);
+		col = col * (amb + sun_tint * sun_dot * 0.65 + hemi * 0.22) * (0.68 + 0.32 * tyre_ao);
+		col += refl_t * (0.04 + 0.06 * rain_amt) * fresnel;
 	} else if (code < 0.58) {
 		// Showroom dual-lobe metallic clearcoat automotive enamel
+		vec3 refl_base = sample_env(r, 1.55);
+		vec3 refl_coat = sample_env(r, 0.45);
 		vec3 base = paint;
 		if (stripe > 0.5 && obj_pos.y > 0.50 && abs(abs(obj_pos.x) - 0.16) < 0.085) {
 			base = accent;
@@ -103,19 +109,22 @@ void fragment() {
 		base = mix(base, vec3(0.46, 0.48, 0.52), primer * 0.50);
 		base = mix(base, vec3(0.11, 0.10, 0.11), dmg_mark * 0.58);
 
-		vec3 flop = mix(base * 1.12, mix(base, vec3(0.95, 0.98, 1.0), 0.18), fresnel * 0.52);
-		vec3 amb = mix(vec3(0.32, 0.36, 0.48), vec3(0.16, 0.20, 0.34), night_amt);
-		float ground_ao = smoothstep(-0.08, 0.48, obj_pos.y);
-		vec3 diffuse = flop * (amb + sun_tint * sun_dot * 0.88 + hemi * 0.26) * (0.70 + 0.30 * ground_ao);
-		float refl_w = mix(0.34, 0.72, clamp(metallic + wetness * 0.20, 0.0, 1.0)) * (1.0 - dmg_mark * 0.72);
-		// Real environment reflections blended strongly via Fresnel + clearcoat lacquer!
-		col = diffuse + refl * (refl_w * fresnel + 0.18 * hemi + 0.24 * clearcoat);
-		col += base * (flake - 0.5) * 0.055 * metallic * flake_mask;
-		col += sun_tint * (spec_base * 0.40 + spec_coat * 1.50) * (0.85 + 0.42 * metallic) * (1.0 - dmg_mark * 0.74);
-		col += vec3(0.92, 0.96, 1.0) * wet_glint * 0.16;
-		col += mix(sun_tint, vec3(0.56, 0.82, 1.0), night_amt) * om2 * om * 0.26;
+		// Metallic flop + grounded rocker/bumper lower AO
+		vec3 flop = mix(base * 1.06, mix(base, vec3(0.92, 0.96, 1.0), 0.14), fresnel * 0.44);
+		vec3 amb = mix(vec3(0.28, 0.32, 0.44), vec3(0.15, 0.19, 0.32), night_amt);
+		float ground_ao = smoothstep(0.0, 0.62, obj_pos.y);
+		vec3 diffuse = flop * (amb + sun_tint * sun_dot * 0.80 + hemi * 0.18) * (0.56 + 0.44 * ground_ao);
+
+		// Roughness-separated base metallic reflection + sharp clearcoat lacquer (soft roof roll-off)
+		float refl_w = mix(0.22, 0.50, clamp(metallic + rain_amt * 0.16, 0.0, 1.0)) * (1.0 - dmg_mark * 0.72);
+		float sky_roof_damp = 1.0 - max(0.0, n.y) * 0.42;
+		col = diffuse + refl_base * (refl_w * (0.34 + 0.66 * fresnel) * sky_roof_damp) + refl_coat * (0.24 * clearcoat + 0.06 * hemi);
+		col += base * (flake - 0.5) * 0.048 * metallic * flake_mask;
+		col += sun_tint * (spec_base * 0.28 + spec_coat * 0.88) * (0.82 + 0.34 * metallic) * (1.0 - dmg_mark * 0.74) * (0.72 + 0.28 * (1.0 - max(0.0, n.y)));
+		col += vec3(0.92, 0.96, 1.0) * wet_glint * 0.18;
+		col += mix(sun_tint, vec3(0.56, 0.82, 1.0), night_amt) * om2 * om * 0.16;
 	} else if (code < 0.70) {
-		col = braking ? vec3(2.6, 0.32, 0.14) : vec3(1.30, 0.035, 0.03) * (0.90 + 0.65 * night_amt);
+		col = braking ? vec3(2.8, 0.28, 0.10) : vec3(1.25, 0.032, 0.025) * (0.88 + 0.68 * night_amt);
 		fog_scale = 0.34;
 	} else if (code < 0.78) {
 		if (obj_pos.z > 0.0) {
@@ -138,12 +147,13 @@ void fragment() {
 		col = mix(base * 0.18, base * 2.65, active);
 		fog_scale = 0.30;
 	} else {
-		// Mirror-finished brushed alloy wheels, calipers, chrome grilles & exhaust tips
-		vec3 amb = mix(vec3(0.46, 0.50, 0.58), vec3(0.26, 0.30, 0.40), night_amt);
-		col = col * (amb + sun_tint * sun_dot * 0.86 + hemi * 0.28) + refl * (0.50 + 0.46 * fresnel);
-		col += sun_tint * (spec_base * 0.42 + spec_coat * 1.05);
+		// Brushed alloy wheels, recessed calipers, chrome grilles & exhaust tips
+		vec3 refl_m = sample_env(r, 0.65);
+		vec3 amb = mix(vec3(0.44, 0.48, 0.56), vec3(0.24, 0.28, 0.38), night_amt);
+		col = col * (amb + sun_tint * sun_dot * 0.82 + hemi * 0.24) + refl_m * (0.28 + 0.36 * fresnel);
+		col += sun_tint * (spec_base * 0.36 + spec_coat * 0.85);
 	}
 
 	float fog_amt = 1.0 - exp(-max(view_dist - 12.0, 0.0) * fog_density * fog_scale);
-	ALBEDO = aces(mix(col, fog_color * 0.92, clamp(fog_amt, 0.0, 1.0)) * 1.04);
+	ALBEDO = aces(mix(col, fog_color * 0.90, clamp(fog_amt, 0.0, 1.0)) * 1.02);
 }

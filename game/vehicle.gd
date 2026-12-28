@@ -97,9 +97,20 @@ static func get_shadow_tex() -> ImageTexture:
 		for x in w:
 			var nx := (float(x) / float(w - 1) * 2.0 - 1.0)
 			var ny := (float(y) / float(h - 1) * 2.0 - 1.0)
-			var dist := pow(pow(absf(nx), 3.6) + pow(absf(ny), 4.0), 1.0 / 3.8)
-			var core := clampf(1.0 - smoothstep(0.24, 0.98, dist), 0.0, 1.0)
-			img.set_pixel(x, y, Color(0.015, 0.02, 0.04, core * core * 0.80))
+			# Soft wide chassis ambient occlusion
+			var dist := pow(pow(absf(nx) / 0.88, 3.2) + pow(absf(ny) / 0.90, 3.8), 1.0 / 3.4)
+			var body_ao := clampf(1.0 - smoothstep(0.50, 1.02, dist), 0.0, 1.0)
+			# Tight dark core right under floor pan
+			var core_d := pow(pow(absf(nx) / 0.72, 3.6) + pow(absf(ny) / 0.74, 4.2), 1.0 / 3.8)
+			var core_ao := clampf(1.0 - smoothstep(0.45, 0.96, core_d), 0.0, 1.0)
+			# Four crisp tire contact patches (grounds wheels directly onto asphalt!)
+			var tire_ao := 0.0
+			for wx_c in [-0.70, 0.70]:
+				for wy_c in [-0.58, 0.58]:
+					var td := Vector2((nx - wx_c) / 0.16, (ny - wy_c) / 0.14).length()
+					tire_ao = maxf(tire_ao, clampf(1.0 - smoothstep(0.42, 1.15, td), 0.0, 1.0))
+			var alpha := clampf(body_ao * 0.52 + core_ao * 0.44 + tire_ao * 0.58, 0.0, 0.90)
+			img.set_pixel(x, y, Color(0.010, 0.012, 0.024, alpha))
 	_shadow_tex = ImageTexture.create_from_image(img)
 	return _shadow_tex
 
@@ -187,6 +198,7 @@ func apply_biome(cfg: Dictionary, rain_amt := 0.0) -> void:
 	enamel.set_shader_parameter("fog_density", float(cfg.fog_density) * 1.12)
 	enamel.set_shader_parameter("night_amt", float(cfg.night_amt))
 	enamel.set_shader_parameter("wetness", clampf(float(cfg.wetness) + rain_amt * 0.65, 0.0, 1.0))
+	enamel.set_shader_parameter("rain_amt", clampf(rain_amt, 0.0, 1.0))
 
 func apply_style(color: Color, rim_idx := 0, stripe_on := false, dmg := 0.0, underglow_idx := 0, plate_text := "") -> void:
 	if is_ghost:
@@ -280,9 +292,9 @@ func make(color: Color, kind := "coupe", patrol := false, detailed := false, rim
 
 	if not is_ghost:
 		var sh_node := MeshInstance3D.new()
-		sh_node.mesh = _get_shadow_mesh(kind, half_w * 2.86, half_l * 2.64)
+		sh_node.mesh = _get_shadow_mesh(kind, half_w * 2.54, half_l * 2.42)
 		sh_node.material_override = _get_shared_shadow_mat()
-		sh_node.position = Vector3(0, 0.024, 0.04)
+		sh_node.position = Vector3(0, 0.022, 0.03)
 		sh_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(sh_node)
 		layer_nodes.append(sh_node)
@@ -409,7 +421,7 @@ func _add_wheel(p: Vector3, side: int, steer: bool, radius: float, width: float,
 	g.pole(Vector3(-width * 0.5, 0, 0), Vector3(width * 0.5, 0, 0), radius, MAT_RUBBER, -1.0, sides, true)
 	var off := Vector3.RIGHT * float(side) * (width * 0.504)
 	var rim_off := Vector3.RIGHT * float(side) * (width * 0.514)
-	var inset := Vector3.RIGHT * float(side) * (width * 0.41)
+	var inset := Vector3.RIGHT * float(side) * (width * 0.28)
 	var alloy_tint := Color(rim_col.r, rim_col.g, rim_col.b, 0.98)
 	var r_in := radius * 0.58
 	var r_out := radius * 0.72
@@ -419,25 +431,30 @@ func _add_wheel(p: Vector3, side: int, steer: bool, radius: float, width: float,
 		var a1 := float(i + 1) * TAU / float(sides)
 		var u := Vector3(0.0, cos(a0), sin(a0))
 		var v := Vector3(0.0, cos(a1), sin(a1))
-		# HOLLOW outer rubber sidewall ring (r_out -> radius) so recessed alloys, rotors & calipers are NEVER occluded!
+		# Outer rubber sidewall ring (r_out -> radius) leaving hollow rim opening
 		g.face(off + u * r_out, off + u * radius, off + v * radius, off + v * r_out, MAT_RUBBER)
-		# Dark recessed rotor backing disc inside detailed player wheels
+		# Dark recessed rotor backing disc tucked cleanly inside rim barrel
 		if is_detailed and not is_ghost:
 			g.face(inset + u * (radius * 0.16), inset + u * (radius * 0.52), inset + v * (radius * 0.52), inset + v * (radius * 0.16), MAT_ROTOR)
-		# Proud crisp outer rim lip ring (zero Z-fighting!)
+		# Proud crisp outer rim lip ring
 		g.face(rim_off + u * r_in, rim_off + u * (r_out + 0.004), rim_off + v * (r_out + 0.004), rim_off + v * r_in, alloy_tint)
+		# Concave barrel wall connecting lip to rotor depth (eliminates flat-sticker wheel look!)
+		g.face(inset + u * r_in, rim_off + u * r_in, rim_off + v * r_in, inset + v * r_in, MAT_TRIM)
 		# Bold twin-spoke sport alloy layout visible at all camera angles
 		if i % step_spoke == 0:
 			var sp_a := u.lerp(v, 0.18).normalized()
 			var sp_b := u.lerp(v, 0.82).normalized()
 			g.face(inset + sp_a * (radius * 0.18), rim_off + sp_a * r_in, rim_off + sp_b * r_in, inset + sp_b * (radius * 0.18), alloy_tint)
-	if is_detailed and not is_ghost:
-		# Painted sport brake caliper
-		g.box(Vector3(float(side) * (width * 0.44), 0.08, -radius * 0.34), Vector3(0.08, radius * 0.34, radius * 0.24), MAT_CALIPER, false)
 	g.pole(inset - Vector3.RIGHT * float(side) * 0.01, rim_off + Vector3.RIGHT * float(side) * 0.014, radius * 0.18, MAT_CHROME, -1.0, 10, true)
 	var w_inst := Geo.instance(hub, g.mesh(mat_use))
 	tires.append(w_inst)
 	layer_nodes.append(w_inst)
+	# Stationary sport brake caliper attached to hub (steers, NEVER spins, recessed inside rim barrel!)
+	if is_detailed and not is_ghost:
+		var cg := Geo.new()
+		cg.box(Vector3(float(side) * (width * 0.31), 0.06, -radius * 0.34), Vector3(0.065, radius * 0.34, radius * 0.21), MAT_CALIPER, false)
+		var c_inst := Geo.instance(hub, cg.mesh(mat_use))
+		layer_nodes.append(c_inst)
 
 func animate(distance: float, steer_yaw: float, is_braking: bool, is_reversing := false, lights_on := false, sig_dir := 0, blink_phase := 0.0, roll := 0.0, pitch := 0.0, beacon_v := 0.0) -> void:
 	for hub in front_hubs:
@@ -743,22 +760,42 @@ func _build_truck(g: Geo, w: float) -> void:
 
 func _build_van(g: Geo, w: float) -> void:
 	g.box(Vector3(0, 1.24, 0.15), Vector3(w * 2.0, 1.66, 5.05), MAT_PAINT, false)
+	g.box(Vector3(0, 2.09, 0.18), Vector3(w * 1.92, 0.08, 4.92), MAT_TRIM, false)
+	g.box(Vector3(0, 2.20, -0.45), Vector3(1.18, 0.18, 1.35), MAT_CARGO, false)
 	g.box(Vector3(0, 0.76, -2.50), Vector3(w * 1.94, 0.72, 0.45), MAT_PAINT, false)
 	g.box(Vector3(0, 1.50, -2.42), Vector3(w * 1.76, 0.68, 0.10), MAT_GLASS, false)
+	# Rear double-door glass panels, recessed taillight housings & license plate trim
 	for k in [-1, 1]:
 		g.box(Vector3(k * (w + 0.01), 1.50, -1.65), Vector3(0.05, 0.62, 1.22), MAT_GLASS, false)
-		g.box(Vector3(k * 0.86, 0.92, 2.69), Vector3(0.18, 0.48, 0.04), MAT_TAIL, false)
+		g.box(Vector3(k * (w + 0.01), 0.76, 0.25), Vector3(0.04, 0.10, 4.60), MAT_TRIM, false)
+		g.box(Vector3(k * 0.46, 1.54, 2.68), Vector3(0.68, 0.56, 0.04), MAT_GLASS, false)
+		g.box(Vector3(k * 0.88, 0.92, 2.67), Vector3(0.24, 0.54, 0.05), MAT_TRIM, false)
+		g.box(Vector3(k * 0.88, 0.92, 2.70), Vector3(0.16, 0.44, 0.04), MAT_TAIL, false)
 		g.box(Vector3(k * 0.72, 0.62, -2.74), Vector3(0.32, 0.12, 0.04), MAT_HEAD, false)
-	g.box(Vector3(0, 1.24, 2.68), Vector3(0.06, 1.55, 0.04), MAT_TRIM, false)
-	g.box(Vector3(0, 0.40, 2.69), Vector3(w * 2.0, 0.24, 0.14), MAT_RUBBER, false)
+	g.box(Vector3(0, 1.24, 2.68), Vector3(0.07, 1.62, 0.05), MAT_TRIM, false)
+	g.box(Vector3(0, 0.62, 2.70), Vector3(0.56, 0.18, 0.03), MAT_PLATE, false)
+	g.box(Vector3(0, 0.40, 2.69), Vector3(w * 2.02, 0.24, 0.16), MAT_RUBBER, false)
+	g.box(Vector3(0, 0.40, -2.70), Vector3(w * 1.96, 0.22, 0.16), MAT_RUBBER, false)
 
 func _build_bus(g: Geo, w: float) -> void:
 	g.box(Vector3(0, 1.66, 0.0), Vector3(w * 2.0, 2.48, 7.05), MAT_CARGO, false)
 	g.box(Vector3(0, 0.88, 0.0), Vector3(w * 2.02, 0.92, 7.08), MAT_PAINT, false)
 	g.box(Vector3(0, 1.94, 0.0), Vector3(w * 2.03, 0.88, 6.45), MAT_GLASS, false)
+	# Side window pillars so glass doesn't read as a solid band
+	for pz in [-2.2, -0.8, 0.6, 2.0]:
+		for k in [-1, 1]:
+			g.box(Vector3(k * (w + 0.02), 1.94, pz), Vector3(0.05, 0.92, 0.14), MAT_TRIM, false)
 	g.box(Vector3(0, 1.76, -3.54), Vector3(w * 1.88, 1.48, 0.08), MAT_GLASS, false)
-	g.box(Vector3(0, 2.98, 0.3), Vector3(1.45, 0.22, 2.4), MAT_CHROME, false)
+	g.box(Vector3(0, 2.74, 0.0), Vector3(w * 1.94, 0.12, 7.00), MAT_TRIM, false)
+	g.box(Vector3(0, 2.98, 0.3), Vector3(1.45, 0.24, 2.4), MAT_CHROME, false)
+	# Rear engine louver grill, destination strip, plate & framed taillight housings
+	g.box(Vector3(0, 2.38, 3.55), Vector3(1.56, 0.28, 0.04), MAT_TRIM, false)
+	g.box(Vector3(0, 1.98, 3.54), Vector3(1.94, 0.66, 0.04), MAT_GLASS, false)
+	g.box(Vector3(0, 0.82, 3.54), Vector3(1.06, 0.42, 0.05), MAT_RUBBER, false)
+	g.box(Vector3(0, 0.50, 3.56), Vector3(0.56, 0.18, 0.03), MAT_PLATE, false)
 	for k in [-1, 1]:
-		g.box(Vector3(k * 0.92, 0.86, 3.56), Vector3(0.24, 0.56, 0.05), MAT_TAIL, false)
+		g.box(Vector3(k * 0.92, 0.86, 3.54), Vector3(0.32, 0.66, 0.05), MAT_TRIM, false)
+		g.box(Vector3(k * 0.92, 0.86, 3.57), Vector3(0.22, 0.54, 0.04), MAT_TAIL, false)
 		g.box(Vector3(k * 0.86, 0.72, -3.56), Vector3(0.34, 0.16, 0.05), MAT_HEAD, false)
 	g.box(Vector3(0, 0.42, 3.54), Vector3(w * 2.02, 0.24, 0.14), MAT_RUBBER, false)
+	g.box(Vector3(0, 0.42, -3.54), Vector3(w * 2.02, 0.24, 0.14), MAT_RUBBER, false)

@@ -197,7 +197,7 @@ func set_quality(value: int) -> void:
 	var is_mob := OS.has_feature("mobile")
 	# Tuned for locked 40 FPS LOW and high-fps crispness on Adreno 615 (mobile) + native MSAA desktop!
 	get_viewport().scaling_3d_scale = [0.72 if is_mob else 0.80, 0.82 if is_mob else 0.88, 0.90 if is_mob else 1.0][quality]
-	get_viewport().msaa_3d = Viewport.MSAA_2X if (quality == 2 and not is_mob) else Viewport.MSAA_DISABLED
+	get_viewport().msaa_3d = Viewport.MSAA_4X if (quality == 2 and not is_mob) else Viewport.MSAA_DISABLED
 	far = [165.0 if is_mob else 175.0, 200.0 if is_mob else 210.0, 225.0 if is_mob else 290.0][quality]
 	camera.far = 520.0
 	if is_mob:
@@ -1040,6 +1040,8 @@ func _process(dt: float) -> void:
 	var wx_on: int = city_sim.weather if in_city else sim.weather
 	var target_rain := 1.0 if ((hud.page == "garage" and showroom_env == 3) or (hud.page != "garage" and wx_on == 1)) else 0.0
 	rain_amt = lerpf(rain_amt, target_rain, 1.0 - exp(-dt * 4.0))
+	if player and is_instance_valid(player) and not player.is_ghost:
+		player.enamel.set_shader_parameter("rain_amt", rain_amt)
 
 	var paused := hud.page != "" or countdown > 0.0
 	var blink_on := sin(time_sec * 8.5) > 0.0
