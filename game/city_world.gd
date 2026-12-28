@@ -322,8 +322,11 @@ func _build_tile(cell: Vector2i) -> Dictionary:
 					g.pole(Vector3(bx + ax_off, 0.16, bz - sz * (bd * 0.5 + 1.5)), Vector3(bx + ax_off, 3.62, bz - sz * (bd * 0.5 + 1.5)), 0.07, Color(0.20, 0.22, 0.26, C_PROP), 0.06, 6)
 				if is_night or arch == 1:
 					var nc: Color = neon_pal[hval % neon_pal.size()]
-					g.box(Vector3(bx - sx * (bw * 0.5 + 0.42), 4.55, bz), Vector3(0.22, 0.55, bd * 0.58), nc, false)
-					g.box(Vector3(bx, 4.55, bz - sz * (bd * 0.5 + 0.42)), Vector3(bw * 0.58, 0.55, 0.22), nc, false)
+					# Recessed dark fascia sign frame mounted flush on podium wall (zero floating butter sticks!)
+					g.box(Vector3(bx - sx * (bw * 0.5 + 0.36), 4.32, bz), Vector3(0.14, 0.54, bd * 0.62), Color(0.08, 0.10, 0.14, C_PROP), false)
+					g.box(Vector3(bx - sx * (bw * 0.5 + 0.44), 4.32, bz), Vector3(0.06, 0.28, bd * 0.54), nc, false)
+					g.box(Vector3(bx, 4.32, bz - sz * (bd * 0.5 + 0.36)), Vector3(bw * 0.62, 0.54, 0.14), Color(0.08, 0.10, 0.14, C_PROP), false)
+					g.box(Vector3(bx, 4.32, bz - sz * (bd * 0.5 + 0.44)), Vector3(bw * 0.54, 0.28, 0.06), nc, false)
 				if arch == 0:
 					# Glass tower setback crown + glowing night strip + roof antenna
 					var th := 9.0 + float((hval >> 8) % 10)
@@ -336,33 +339,35 @@ func _build_tile(cell: Vector2i) -> Dictionary:
 					g.box(Vector3(bx, bh + 0.45, bz), Vector3(bw + 0.5, 0.9, bd + 0.5), Color(0.26, 0.28, 0.32, C_PROP), false)
 					g.box(Vector3(bx + 3.0, bh + 1.4, bz - 2.0), Vector3(3.4, 1.8, 2.8), Color(0.46, 0.48, 0.52, C_PROP), false)
 
-			# Corner sidewalk tree planter & asymmetric multi-cluster broadleaf canopy (no gumdrop cones!)
+			# Corner sidewalk tree planter & lush rounded broadleaf canopy (dark inner crown + airy outer clusters!)
 			var tx: float = sx * (ROAD_H + 3.2)
 			var tz: float = sz * (ROAD_H + 3.2)
-			g.box(Vector3(tx, 0.28, tz), Vector3(2.2, 0.26, 2.2), Color(0.46, 0.44, 0.42, C_PROP), false)
-			g.box(Vector3(tx, 0.42, tz), Vector3(1.75, 0.10, 1.75), Color(0.18, 0.14, 0.10, C_PROP), false)
-			var trunk_c := Color(0.32, 0.22, 0.15, C_PROP)
-			g.pole(Vector3(tx, 0.42, tz), Vector3(tx, 2.85, tz), 0.22, trunk_c, 0.14, 7)
-			g.pole(Vector3(tx, 2.35, tz), Vector3(tx + sx * 0.75, 3.65, tz - sz * 0.35), 0.12, trunk_c, 0.07, 5)
-			g.pole(Vector3(tx, 2.45, tz), Vector3(tx - sx * 0.65, 3.55, tz + sz * 0.55), 0.11, trunk_c, 0.07, 5)
-			var leaf_c := Color(0.15, 0.44, 0.20, C_PROP) if not is_canyon else Color(0.28, 0.44, 0.18, C_PROP)
+			g.box(Vector3(tx, 0.28, tz), Vector3(2.2, 0.26, 2.2), Color(0.44, 0.43, 0.41, C_PROP), false)
+			g.box(Vector3(tx, 0.42, tz), Vector3(1.75, 0.10, 1.75), Color(0.16, 0.12, 0.09, C_PROP), false)
+			var trunk_c := Color(0.28, 0.20, 0.14, C_PROP)
+			g.pole(Vector3(tx, 0.42, tz), Vector3(tx, 2.95, tz), 0.21, trunk_c, 0.13, 7)
+			g.pole(Vector3(tx, 2.25, tz), Vector3(tx + sx * 0.85, 3.65, tz - sz * 0.35), 0.11, trunk_c, 0.06, 5)
+			g.pole(Vector3(tx, 2.35, tz), Vector3(tx - sx * 0.72, 3.55, tz + sz * 0.58), 0.10, trunk_c, 0.06, 5)
+			var leaf_c := Color(0.14, 0.38, 0.18, C_PROP) if not is_canyon else Color(0.24, 0.40, 0.16, C_PROP)
 			if hval % 2 == 0 and not is_canyon:
-				leaf_c = Color(0.22, 0.48, 0.21, C_PROP)
-			# Asymmetric layered bough clusters (natural silhouette from street level)
+				leaf_c = Color(0.19, 0.43, 0.19, C_PROP)
+			# Rounded multi-lobe botanical crown (eliminates flat cone/mushroom look!)
 			for lobe in [
-				[Vector3(0.0, 4.15, 0.0), 1.55, 1.25, 0.0],
-				[Vector3(sx * 0.92, 3.85, -sz * 0.45), 1.18, 0.95, -0.10],
-				[Vector3(-sx * 0.78, 3.95, sz * 0.62), 1.12, 0.92, 0.06],
-				[Vector3(sx * 0.28, 4.95, sz * 0.32), 1.05, 0.85, 0.14],
-				[Vector3(-sx * 0.42, 4.65, -sz * 0.52), 0.95, 0.78, 0.08],
+				[Vector3(0.0, 4.10, 0.0), 1.62, 1.50, -0.14],
+				[Vector3(sx * 0.96, 3.85, -sz * 0.42), 1.24, 1.15, -0.06],
+				[Vector3(-sx * 0.84, 3.92, sz * 0.64), 1.18, 1.10, 0.04],
+				[Vector3(sx * 0.34, 5.05, sz * 0.30), 1.16, 1.05, 0.12],
+				[Vector3(-sx * 0.46, 4.78, -sz * 0.56), 1.04, 0.96, 0.08],
+				[Vector3(sx * 0.58, 4.60, sz * 0.80), 0.92, 0.88, 0.06],
 			]:
 				var lc: Color = leaf_c.lightened(float(lobe[3])) if float(lobe[3]) > 0.0 else leaf_c.darkened(-float(lobe[3]))
 				lc.a = C_PROP
 				var lp: Vector3 = Vector3(tx, 0.0, tz) + lobe[0]
 				var lr: float = float(lobe[1])
 				var lh: float = float(lobe[2])
-				g.pole(lp + Vector3.DOWN * lh * 0.5, lp + Vector3.UP * lh * 0.05, lr * 0.72, lc.darkened(0.14), lr, 7)
-				g.pole(lp + Vector3.UP * lh * 0.05, lp + Vector3.UP * lh * 0.62, lr, lc, lr * 0.38, 7)
+				g.pole(lp + Vector3.DOWN * lh * 0.52, lp + Vector3.UP * lh * 0.02, lr * 0.66, lc.darkened(0.18), lr * 0.98, 8)
+				g.pole(lp + Vector3.UP * lh * 0.02, lp + Vector3.UP * lh * 0.42, lr * 0.98, lc, lr * 0.72, 8)
+				g.pole(lp + Vector3.UP * lh * 0.42, lp + Vector3.UP * lh * 0.66, lr * 0.72, lc.lightened(0.08), lr * 0.24, 8)
 
 			# Sidewalk cobra-head streetlamp
 			var lx: float = sx * (ROAD_H + 1.2)
@@ -372,20 +377,23 @@ func _build_tile(cell: Vector2i) -> Dictionary:
 			g.box(Vector3(lx - sx * 2.2, 6.62, lz), Vector3(0.75, 0.14, 0.36), Color(1.0, 0.88, 0.62, C_EMIS), false)
 			corner_idx += 1
 
-	# 4. Overhead cantilevered traffic-light gantry masts on N-S & E-W approaches!
-	var pole_c := Color(0.16, 0.18, 0.22, C_PROP)
+	# 4. Overhead cantilevered traffic-light gantry masts with directional black visor housings!
+	var pole_c := Color(0.14, 0.16, 0.20, C_PROP)
+	var back_c := Color(0.06, 0.07, 0.09, C_PROP)
 	for axis in [0, 1]:
 		if axis == 0:
 			# Controls N-S traffic (mounted along south/north edge)
 			g.pole(Vector3(8.2, 0.16, -7.8), Vector3(8.2, 6.5, -7.8), 0.16, pole_c, 0.13, 6)
 			g.pole(Vector3(8.2, 6.3, -7.8), Vector3(-6.0, 6.3, -7.8), 0.11, pole_c, 0.10, 6)
-			g.box(Vector3(2.0, 5.9, -7.8), Vector3(0.72, 1.85, 0.42), pole_c, false)
-			g.box(Vector3(-2.0, 5.9, -7.8), Vector3(0.72, 1.85, 0.42), pole_c, false)
+			for hx in [-2.0, 2.0]:
+				g.box(Vector3(hx, 5.9, -7.8), Vector3(0.76, 1.92, 0.44), pole_c, false)
+				g.box(Vector3(hx, 5.9, -7.8), Vector3(1.00, 2.12, 0.08), back_c, false)
 		else:
 			g.pole(Vector3(-7.8, 0.16, 8.2), Vector3(-7.8, 6.5, 8.2), 0.16, pole_c, 0.13, 6)
 			g.pole(Vector3(-7.8, 6.3, 8.2), Vector3(-7.8, 6.3, -6.0), 0.11, pole_c, 0.10, 6)
-			g.box(Vector3(-7.8, 5.9, 2.0), Vector3(0.42, 1.85, 0.72), pole_c, false)
-			g.box(Vector3(-7.8, 5.9, -2.0), Vector3(0.42, 1.85, 0.72), pole_c, false)
+			for hz in [-2.0, 2.0]:
+				g.box(Vector3(-7.8, 5.9, hz), Vector3(0.44, 1.92, 0.76), pole_c, false)
+				g.box(Vector3(-7.8, 5.9, hz), Vector3(0.08, 2.12, 1.00), back_c, false)
 
 	var mi := Geo.instance(root, g.mesh(city_mat))
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -422,8 +430,11 @@ func _sync_barricades(csim: CitySim) -> void:
 	while bar_nodes.size() < csim.barricades.size():
 		var holder := Node3D.new()
 		var bg := Geo.new()
+		# Soft grounded contact shadow base plate under legs + weighted rubber feet
+		bg.box(Vector3(0.0, 0.02, 0.0), Vector3(2.9, 0.01, 0.72), Color(0.04, 0.05, 0.07, 0.08), false)
 		for k in [-1, 1]:
-			bg.pole(Vector3(k * 1.15, 0.0, 0.0), Vector3(k * 1.15, 1.05, 0.0), 0.06, Color(0.25, 0.27, 0.30, C_PROP), 0.05, 6)
+			bg.box(Vector3(k * 1.15, 0.04, 0.0), Vector3(0.32, 0.08, 0.46), Color(0.10, 0.11, 0.13, C_PROP), false)
+			bg.pole(Vector3(k * 1.15, 0.06, 0.0), Vector3(k * 1.15, 1.05, 0.0), 0.06, Color(0.25, 0.27, 0.30, C_PROP), 0.05, 6)
 		bg.box(Vector3(0, 0.85, 0), Vector3(2.8, 0.34, 0.14), Color(0.96, 0.38, 0.08, C_PROP), false)
 		bg.box(Vector3(0, 0.85, 0.08), Vector3(0.5, 0.32, 0.04), Color(0.96, 0.96, 0.96, C_PROP), false)
 		bg.box(Vector3(-0.85, 0.85, 0.08), Vector3(0.45, 0.32, 0.04), Color(0.96, 0.96, 0.96, C_PROP), false)

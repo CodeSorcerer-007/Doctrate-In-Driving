@@ -1,4 +1,4 @@
-# Doctrate Driving — v4.2.0
+# Doctrate Driving — v4.3.0
 
 <p align="center">
   <img src="docs/media/brag.gif" alt="Doctrate Driving v4.1 Launch Brag" width="760" />
@@ -8,36 +8,47 @@ An original, completely offline Android 3D driving game built with **Godot 4.7.2
 
 ## Download APK
 
-- **Android ARM64 (v4.2.0, versionCode 10, signed v2+v3, ~27.3 MiB / 28.6 MB):** [releases/Doctrate-Driving-v4.2.0.apk](releases/Doctrate-Driving-v4.2.0.apk)
+- **Android ARM64 (v4.3.0, versionCode 11, signed v2+v3, ~27.3 MiB / 28.7 MB):** [releases/Doctrate-Driving-v4.3.0.apk](releases/Doctrate-Driving-v4.3.0.apk)
 - **Full launch video (with audio, 1280×640 30 fps):** [brag-output/brag.mp4](brag-output/brag.mp4)
 
-> Requires Android 7.0+ (arm64-v8a) with OpenGL ES 3. No internet permission requested. Sideload APK is signed with a local dev keystore; supply your own production keystore via `GODOT_ANDROID_KEYSTORE_RELEASE_*` env vars before Play Store submission.
+> Requires Android 7.0+ (arm64-v8a) with OpenGL ES 3. No internet permission requested. Sideload APK is signed with the same local dev keystore (`CN=Godot`) as v4.2.0 for seamless upgrades; supply your own production keystore via `GODOT_ANDROID_KEYSTORE_RELEASE_*` env vars before Play Store submission.
 
-## Screenshots (v4.2.0 Desktop GTX 1650 `1280×720`, UI modals from v4.1.1)
+## Screenshots (v4.3.0 Desktop GTX 1650 `1280×720`, UI modals from v4.1.1)
 
-| Title & Sunset Coast (v4.2.0 Reflections & Contact AO) | Garage 2.0 (`ENV: RAIN` + Recessed Calipers) |
+| Title & Sunset Coast (Mounted Wing, Tapered Fin & Horizon) | Garage 2.0 (`ENV: RAIN` + Grounded Sill Glow) |
 | :---: | :---: |
 | ![Title Screen](docs/screenshots/title.png) | ![Garage Rain Showroom](docs/screenshots/garage-rain.png) |
 
-| 4-Way City Turn (`PRND`, 3D Arrow, Clean Kerbs) | Broken Brake (Shift `N` & Dodge) |
+| 4-Way City Turn (Neutral Facades, Lush Canopies, Visors) | Broken Brake (Grounded Barricade & Shift `N`) |
 | :---: | :---: |
 | ![City Turn](docs/screenshots/city-turn.png) | ![Broken Brake City Mode](docs/screenshots/broken-brake.png) |
 
-| Night City Hot Pursuit (Multi-Pane Storefronts) | Night City Drift King (Rain Puddles & Ripples) |
+| Night City Hot Pursuit (Clean Wet Asphalt, Flush Fascia Signs) | Night City Drift King (Jittered Puddle Ripples & Tread Skids) |
 | :---: | :---: |
 | ![Night City Hot Pursuit](docs/screenshots/night-pursuit.png) | ![Night City Drift King](docs/screenshots/drift-king.png) |
 
-| Parking Bay Approach (`CITY GPS` + `P` Lock) | Canyon Dusk Time Trial (Natural Sandstone Arch) |
+| Parking Bay Approach (Crisp Painted Stall + `P` Lock) | Canyon Dusk Time Trial (Seamless Arch, Bus/Van Detail) |
 | :---: | :---: |
 | ![City Parking Approach](docs/screenshots/parking-city.png) | ![Canyon Dusk](docs/screenshots/canyon-dusk.png) |
 
-| 14-Mode Missions Grid (`7×2`) | Sunset Coast Highway (Cobalt Ocean & Headlands) |
+| Sunset Rain Braking (Storm-Occluded Sun & Brake Bloom) | Cockpit Rain View (Angled Wipers & Stalked Mirrors) |
+| :---: | :---: |
+| ![Sunset Rain Braking](docs/screenshots/sunset-rain-brake.png) | ![Cockpit Rain View](docs/screenshots/cockpit-rain.png) |
+
+| 14-Mode Missions Grid (`7×2`) | Sunset Coast Highway (Warped Pacific Ocean & Glass Towers) |
 | :---: | :---: |
 | ![Missions Grid](docs/screenshots/missions.png) | ![Sunset Coast Highway](docs/screenshots/sunset-highway.png) |
 
 | Unlockable Badges (12 Total) | Tabbed Settings (`FPS LIMIT`, `VSYNC`, `COLORBLIND`) |
 | :---: | :---: |
 | ![Badges Modal](docs/screenshots/badges.png) | ![Tabbed Settings](docs/screenshots/settings.png) |
+
+## What's New in v4.3.0 (Game Realism Director Pass)
+
+- **Grounded Night & Rain Lighting (`road.gdshader`, `city_prop.gdshader`, `beam.gdshader`):** Eliminated neon-red brake-light carpets while cruising (crimson wash now blooms cleanly only when braking), gated dipped headlight ground cones and softened volumetric beam planes to prevent dusk/daytime white wedges, darkened rain-slick asphalt instead of milky puddles, replaced square-grid O-ring ripples with two staggered jittered soft ripple layers faded by distance, and tightened underglow strictly along side sills.
+- **Re-Baked Seamless Textures (`assets/*.png`):** Regenerated neutral precast-concrete `facade_v4.png` (`512×512`, zero pastel patchwork), seamless `512×256` equirectangular `env_*.png` maps with smooth horizons and lower-hemisphere ground bounce (no staircase silhouettes or black lower doors), pinnate `palm_shadow.png` (`256×256` with mipmaps enabled), sharper `parking_pad.png`, and added ribbed `skid_mark.png` (`128×128`) replacing solid black rectangle skid marks in `fx.gd`.
+- **Vehicles, Sky & Water (`vehicle.gd`, `enamel.gdshader`, `water.gdshader`, `horizon.gdshader`):** Mounted coupe rear spoiler on twin uprights with endplates and a third LED brake strip, tapered the aero shark-fin antenna, slimmed door handles and side mirror stalks, removed noisy rain speckle dots from glass/paint, upgraded traffic **bus** and **van** with multi-lamp taillight clusters/louvers/mudflaps/roof AC fairings, replaced zebra-stripe sine waves with domain-warped multi-directional Pacific swells, and occluded the solar/lunar disc behind heavy storm rainclouds.
+- **City, Coast, Canyon & Cockpit (`city_world.gd`, `coast.gd`, `hud.gd`):** Mounted night storefront neon signs inside flush dark fascia frames, added black traffic-light backplates for axis legibility, grounded construction barricades on rubber feet with contact AO, rounded corner street tree canopies, slimmed coastal glass-tower floor slabs, sculpted tapered sailboats and gently curved 3-segment palm trunks, smoothed the Canyon sandstone arch to 12 uniform-stone segments so rock strata flows seamlessly, lowered Sunset Coast horizon headlands, refined cockpit wipers and stalked wing-mirror housings, cleared `HOLD GAS` overlap with `NITRO`, and replaced tiny blinker glyph prompts with `LEFT BLINKER` / `RIGHT BLINKER`.
 
 ## What's New in v4.2.0 (Realism & Rendering Pass)
 
@@ -78,20 +89,26 @@ An original, completely offline Android 3D driving game built with **Godot 4.7.2
 
 ## Measured Performance
 
-### v4.2.0 Desktop (`NVIDIA GTX 1650`, `1280×720`, GL Compatibility, warmed-up 90-frame capture)
+### v4.3.0 Desktop (`NVIDIA GTX 1650`, `1280×720`, GL Compatibility, same warmed-up 90-frame harness)
 
-| Scene | v4.1.1 Baseline (median / p95) | v4.2.0 (median / p95) | Change |
+| Scene | v4.2.0 Baseline (median / p95) | v4.3.0 (median / p95) | Change |
 | :--- | :---: | :---: | :---: |
-| Sunset Coast (`HIGH`, MSAA 4× in v4.2) | `6.88 ms` / `7.91 ms` | `6.50 ms` / `7.26 ms` | **-5.5%** median |
-| City Turn (`HIGH`, shared bulb mats) | `10.55 ms` / `11.88 ms` | `8.41 ms` / `8.88 ms` | **-20.3%** median |
-| Night Pursuit (`HIGH`) | `10.44 ms` / `11.25 ms` | `9.01 ms` / `10.40 ms` | **-13.7%** median |
-| Canyon Dusk (`HIGH`) | `6.91 ms` / `8.69 ms` | `6.66 ms` / `8.47 ms` | **-3.6%** median |
-| Garage Rain (`HIGH`) | `8.61 ms` / `9.65 ms` | `7.70 ms` / `8.91 ms` | **-10.6%** median |
-| Sunset Coast (`LOW` preset) | `6.93 ms` / `7.69 ms` | `6.54 ms` / `7.75 ms` | **-5.6%** median |
+| Title Screen (`HIGH`) | `3.81 ms` / `4.75 ms` | `3.52 ms` / `4.12 ms` | **-7.6%** median |
+| Sunset Coast (`HIGH`, MSAA 4×) | `6.83 ms` / `7.67 ms` | `6.35 ms` / `7.05 ms` | **-7.0%** median |
+| Sunset Coast (`LOW` preset) | `6.26 ms` / `7.37 ms` | `6.08 ms` / `6.91 ms` | **-2.9%** median |
+| City Turn (`HIGH`) | `7.91 ms` / `9.02 ms` | `8.02 ms` / `8.56 ms` | +1.4% median |
+| Night Pursuit (`HIGH`) | `7.91 ms` / `8.87 ms` | `7.82 ms` / `8.78 ms` | **-1.1%** median |
+| Drift King (`HIGH`, Rain) | `8.26 ms` / `10.35 ms` | `7.97 ms` / `8.80 ms` | **-3.5%** median |
+| Broken Brake (`HIGH`) | `7.80 ms` / `8.72 ms` | `8.31 ms` / `9.99 ms` | +6.5% median |
+| Parking City (`HIGH`) | `7.51 ms` / `8.37 ms` | `7.30 ms` / `8.01 ms` | **-2.8%** median |
+| Canyon Dusk (`HIGH`) | `6.16 ms` / `6.90 ms` | `6.19 ms` / `6.98 ms` | +0.5% median |
+| Garage Rain (`HIGH`) | `7.38 ms` / `8.24 ms` | `7.22 ms` / `7.86 ms` | **-2.2%** median |
+| Sunset Rain Brake (`HIGH`) | `6.77 ms` / `7.77 ms` | `6.47 ms` / `7.25 ms` | **-4.4%** median |
+| Cockpit Rain (`HIGH`) | `7.99 ms` / `13.78 ms` | `7.90 ms` / `8.46 ms` | **-1.1%** median |
 
 ### Historical v4.1.1 Android Baseline (Google Pixel 3a XL, Adreno 615, `LOW 0.72×`)
 
-> Note: v4.2.0 has not yet been re-benchmarked on physical Android hardware.
+> Note: v4.2.0 and v4.3.0 have not yet been re-benchmarked on physical Android hardware (no device attached during v4.3.0 verification).
 
 | Metric | Value |
 | :--- | :--- |

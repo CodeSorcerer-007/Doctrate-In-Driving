@@ -155,7 +155,7 @@ static func _get_shared_beam_mat() -> ShaderMaterial:
 	if _shared_beam_mat == null:
 		_shared_beam_mat = ShaderMaterial.new()
 		_shared_beam_mat.shader = BeamShader
-		_shared_beam_mat.set_shader_parameter("tint", Color(1.0, 0.94, 0.78, 0.22))
+		_shared_beam_mat.set_shader_parameter("tint", Color(1.0, 0.94, 0.78, 0.08))
 	return _shared_beam_mat
 
 static func _get_shared_ghost_mat() -> ShaderMaterial:
@@ -542,8 +542,8 @@ func _build_coupe(g: Geo, w: float, sedan: bool) -> void:
 	g.smooth_face(Vector3(-0.66, roof_h, roof_b), Vector3(0.66, roof_h, roof_b), Vector3(0.79, 1.02, 1.56), Vector3(-0.79, 1.02, 1.56),
 		Vector3(0, 0.72, 0.68), Vector3(0, 0.72, 0.68), Vector3(0, 0.55, 0.84), Vector3(0, 0.55, 0.84), MAT_GLASS)
 	g.box(Vector3(0, roof_h, (roof_a + roof_b) * 0.5), Vector3(1.34, 0.055, roof_b - roof_a + 0.06), MAT_PAINT, false)
-	# Shark-fin roof antenna
-	g.box(Vector3(0, roof_h + 0.06, roof_b - 0.16), Vector3(0.06, 0.11, 0.20), MAT_TRIM, false)
+	# Sleek tapered aero shark-fin antenna
+	g.pole(Vector3(0, roof_h + 0.025, roof_b - 0.10), Vector3(0, roof_h + 0.105, roof_b - 0.19), 0.026, MAT_TRIM, 0.010, 5)
 	for k in [-1, 1]:
 		var a := Vector3(0.85 * k, 0.90, -1.04)
 		var b := Vector3(0.66 * k, roof_h, roof_a)
@@ -554,8 +554,9 @@ func _build_coupe(g: Geo, w: float, sedan: bool) -> void:
 		g.pole(b, c, 0.042, MAT_PAINT, 0.042, 6)
 		g.pole(c, d, 0.072, MAT_PAINT, 0.095, 6)
 		g.pole(a.lerp(d, 0.52), b.lerp(c, 0.62), 0.034, MAT_TRIM, 0.034, 6)
-		g.box(Vector3(k * (w + 0.04), 1.01, -0.78), Vector3(0.24, 0.07, 0.12), MAT_TRIM, false)
-		g.box(Vector3(k * (w + 0.15), 1.05, -0.78), Vector3(0.22, 0.12, 0.16), MAT_PAINT, false)
+		# Sleek angled side mirror stalk + aero housing
+		g.pole(Vector3(k * (w - 0.04), 0.98, -0.78), Vector3(k * (w + 0.12), 1.04, -0.78), 0.030, MAT_TRIM, 0.025, 6)
+		g.box(Vector3(k * (w + 0.15), 1.05, -0.78), Vector3(0.20, 0.11, 0.14), MAT_PAINT, false)
 		g.box(Vector3(k * 0.64, 0.66, -2.24), Vector3(0.42, 0.075, 0.04), MAT_HEAD, false)
 		g.box(Vector3(k * 0.85, 0.66, -2.18), Vector3(0.10, 0.08, 0.08), MAT_SIG_L if k < 0 else MAT_SIG_R, false)
 		g.box(Vector3(k * 0.60, 0.81, 2.275), Vector3(0.48, 0.055, 0.03), MAT_TAIL, false)
@@ -563,12 +564,17 @@ func _build_coupe(g: Geo, w: float, sedan: bool) -> void:
 		g.box(Vector3(k * 0.42, 0.74, 2.275), Vector3(0.18, 0.032, 0.03), MAT_HEAD, false)
 		g.box(Vector3(k * 0.64, 0.30, 2.265), Vector3(0.28, 0.095, 0.06), MAT_CHROME, false)
 		g.box(Vector3(k * 0.64, 0.30, 2.295), Vector3(0.22, 0.065, 0.03), MAT_RUBBER, false)
+		# Mounted spoiler uprights + endplates
+		g.box(Vector3(k * 0.56, 1.06, 2.13), Vector3(0.055, 0.15, 0.14), MAT_TRIM, false)
+		g.box(Vector3(k * 0.90, 1.13, 2.15), Vector3(0.035, 0.11, 0.24), MAT_TRIM, false)
 		# Windshield wipers
 		if is_detailed:
 			g.box(Vector3(k * 0.28 - 0.12, 0.94, -1.03), Vector3(0.44, 0.025, 0.03), MAT_RUBBER, false)
 	g.box(Vector3(0, 0.81, 2.255), Vector3(1.78, 0.095, 0.04), MAT_TRIM, false)
 	g.box(Vector3(0, 0.81, 2.275), Vector3(0.84, 0.024, 0.02), MAT_TAIL, false)
-	g.box(Vector3(0, 1.04, 2.16), Vector3(1.80, 0.05, 0.17), MAT_TRIM, false)
+	# Mounted rear wing + third high-mount LED brake strip
+	g.box(Vector3(0, 1.13, 2.15), Vector3(1.80, 0.045, 0.20), MAT_TRIM, false)
+	g.box(Vector3(0, roof_h - 0.025, roof_b + 0.04), Vector3(0.48, 0.035, 0.04), MAT_TAIL, false)
 	g.box(Vector3(0, 0.30, 2.215), Vector3(1.74, 0.20, 0.12), MAT_RUBBER, false)
 	for f in range(-2, 3):
 		g.box(Vector3(float(f) * 0.16, 0.27, 2.28), Vector3(0.032, 0.14, 0.08), MAT_TRIM, false)
@@ -580,8 +586,8 @@ func _build_coupe(g: Geo, w: float, sedan: bool) -> void:
 	g.box(Vector3(0, 0.90, -1.62), Vector3(0.68, 0.035, 0.92), MAT_PAINT, false)
 	for k in [-1, 1]:
 		g.box(Vector3(k * 0.72, 0.36, -2.24), Vector3(0.24, 0.12, 0.07), MAT_TRIM, false)
-		g.box(Vector3(k * (w - 0.01), 0.78, 0.30), Vector3(0.028, 0.038, 0.20), MAT_CHROME, false)
-		g.box(Vector3(k * (w - 0.01), 0.78, -0.34), Vector3(0.028, 0.038, 0.18), MAT_CHROME, false)
+		g.box(Vector3(k * (w - 0.028), 0.78, 0.30), Vector3(0.024, 0.026, 0.15), MAT_TRIM, false)
+		g.box(Vector3(k * (w - 0.028), 0.78, -0.34), Vector3(0.024, 0.026, 0.14), MAT_TRIM, false)
 
 func _build_hatch(g: Geo, w: float) -> void:
 	# Fixed curved wheel arches + SOLID rear bumper & diffuser (eliminates the V-shaped rear notch!).
@@ -760,18 +766,25 @@ func _build_truck(g: Geo, w: float) -> void:
 
 func _build_van(g: Geo, w: float) -> void:
 	g.box(Vector3(0, 1.24, 0.15), Vector3(w * 2.0, 1.66, 5.05), MAT_PAINT, false)
+	g.box(Vector3(0, 0.44, 0.15), Vector3(w * 2.02, 0.32, 5.02), MAT_RUBBER, false)
 	g.box(Vector3(0, 2.09, 0.18), Vector3(w * 1.92, 0.08, 4.92), MAT_TRIM, false)
 	g.box(Vector3(0, 2.20, -0.45), Vector3(1.18, 0.18, 1.35), MAT_CARGO, false)
+	for rz in [-1.5, 0.0, 1.5]:
+		g.box(Vector3(0, 2.16, rz), Vector3(w * 1.72, 0.05, 0.08), MAT_TRIM, false)
 	g.box(Vector3(0, 0.76, -2.50), Vector3(w * 1.94, 0.72, 0.45), MAT_PAINT, false)
 	g.box(Vector3(0, 1.50, -2.42), Vector3(w * 1.76, 0.68, 0.10), MAT_GLASS, false)
-	# Rear double-door glass panels, recessed taillight housings & license plate trim
+	# Rear double-door glass panels, recessed taillight clusters, amber turns & mudflaps
 	for k in [-1, 1]:
 		g.box(Vector3(k * (w + 0.01), 1.50, -1.65), Vector3(0.05, 0.62, 1.22), MAT_GLASS, false)
 		g.box(Vector3(k * (w + 0.01), 0.76, 0.25), Vector3(0.04, 0.10, 4.60), MAT_TRIM, false)
+		g.box(Vector3(k * (w - 0.08), 0.28, 2.38), Vector3(0.28, 0.26, 0.04), MAT_RUBBER, false)
 		g.box(Vector3(k * 0.46, 1.54, 2.68), Vector3(0.68, 0.56, 0.04), MAT_GLASS, false)
-		g.box(Vector3(k * 0.88, 0.92, 2.67), Vector3(0.24, 0.54, 0.05), MAT_TRIM, false)
-		g.box(Vector3(k * 0.88, 0.92, 2.70), Vector3(0.16, 0.44, 0.04), MAT_TAIL, false)
+		g.box(Vector3(k * 0.88, 0.96, 2.67), Vector3(0.24, 0.60, 0.05), MAT_TRIM, false)
+		g.box(Vector3(k * 0.88, 1.06, 2.70), Vector3(0.16, 0.24, 0.04), MAT_TAIL, false)
+		g.box(Vector3(k * 0.88, 0.84, 2.70), Vector3(0.16, 0.10, 0.04), MAT_SIG_L if k < 0 else MAT_SIG_R, false)
+		g.box(Vector3(k * 0.88, 0.72, 2.70), Vector3(0.16, 0.08, 0.04), MAT_HEAD, false)
 		g.box(Vector3(k * 0.72, 0.62, -2.74), Vector3(0.32, 0.12, 0.04), MAT_HEAD, false)
+		g.box(Vector3(k * 0.78, 2.02, 2.67), Vector3(0.16, 0.06, 0.04), MAT_TAIL, false)
 	g.box(Vector3(0, 1.24, 2.68), Vector3(0.07, 1.62, 0.05), MAT_TRIM, false)
 	g.box(Vector3(0, 0.62, 2.70), Vector3(0.56, 0.18, 0.03), MAT_PLATE, false)
 	g.box(Vector3(0, 0.40, 2.69), Vector3(w * 2.02, 0.24, 0.16), MAT_RUBBER, false)
@@ -780,22 +793,32 @@ func _build_van(g: Geo, w: float) -> void:
 func _build_bus(g: Geo, w: float) -> void:
 	g.box(Vector3(0, 1.66, 0.0), Vector3(w * 2.0, 2.48, 7.05), MAT_CARGO, false)
 	g.box(Vector3(0, 0.88, 0.0), Vector3(w * 2.02, 0.92, 7.08), MAT_PAINT, false)
+	g.box(Vector3(0, 0.44, 0.0), Vector3(w * 2.04, 0.26, 7.04), MAT_RUBBER, false)
 	g.box(Vector3(0, 1.94, 0.0), Vector3(w * 2.03, 0.88, 6.45), MAT_GLASS, false)
-	# Side window pillars so glass doesn't read as a solid band
+	# Side window pillars + luggage bay seams
 	for pz in [-2.2, -0.8, 0.6, 2.0]:
 		for k in [-1, 1]:
 			g.box(Vector3(k * (w + 0.02), 1.94, pz), Vector3(0.05, 0.92, 0.14), MAT_TRIM, false)
+			g.box(Vector3(k * (w + 0.02), 0.78, pz), Vector3(0.04, 0.56, 0.06), MAT_TRIM, false)
 	g.box(Vector3(0, 1.76, -3.54), Vector3(w * 1.88, 1.48, 0.08), MAT_GLASS, false)
-	g.box(Vector3(0, 2.74, 0.0), Vector3(w * 1.94, 0.12, 7.00), MAT_TRIM, false)
-	g.box(Vector3(0, 2.98, 0.3), Vector3(1.45, 0.24, 2.4), MAT_CHROME, false)
-	# Rear engine louver grill, destination strip, plate & framed taillight housings
-	g.box(Vector3(0, 2.38, 3.55), Vector3(1.56, 0.28, 0.04), MAT_TRIM, false)
-	g.box(Vector3(0, 1.98, 3.54), Vector3(1.94, 0.66, 0.04), MAT_GLASS, false)
-	g.box(Vector3(0, 0.82, 3.54), Vector3(1.06, 0.42, 0.05), MAT_RUBBER, false)
+	g.box(Vector3(0, 2.78, 0.0), Vector3(w * 1.94, 0.14, 7.00), MAT_TRIM, false)
+	g.box(Vector3(0, 2.98, 0.3), Vector3(1.52, 0.24, 2.6), MAT_CARGO, false)
+	g.box(Vector3(0, 2.98, -0.95), Vector3(1.42, 0.18, 0.36), MAT_TRIM, false)
+	# Rear engine louver slats, destination sign, third brake strip, mudflaps & multi-lamp tail clusters
+	g.box(Vector3(0, 2.40, 3.55), Vector3(1.56, 0.28, 0.04), MAT_TRIM, false)
+	g.box(Vector3(0, 2.40, 3.575), Vector3(0.92, 0.10, 0.03), MAT_SIG_L, false)
+	g.box(Vector3(0, 1.98, 3.54), Vector3(1.96, 0.66, 0.04), MAT_GLASS, false)
+	g.box(Vector3(0, 2.72, 3.56), Vector3(0.82, 0.07, 0.04), MAT_TAIL, false)
+	for ly in [0.68, 0.80, 0.92, 1.04]:
+		g.box(Vector3(0, ly, 3.555), Vector3(1.12, 0.06, 0.04), MAT_RUBBER, false)
 	g.box(Vector3(0, 0.50, 3.56), Vector3(0.56, 0.18, 0.03), MAT_PLATE, false)
 	for k in [-1, 1]:
-		g.box(Vector3(k * 0.92, 0.86, 3.54), Vector3(0.32, 0.66, 0.05), MAT_TRIM, false)
-		g.box(Vector3(k * 0.92, 0.86, 3.57), Vector3(0.22, 0.54, 0.04), MAT_TAIL, false)
+		g.box(Vector3(k * 0.96, 0.90, 3.54), Vector3(0.32, 0.72, 0.05), MAT_TRIM, false)
+		g.box(Vector3(k * 0.96, 1.08, 3.57), Vector3(0.22, 0.26, 0.04), MAT_TAIL, false)
+		g.box(Vector3(k * 0.96, 0.82, 3.57), Vector3(0.22, 0.14, 0.04), MAT_SIG_L if k < 0 else MAT_SIG_R, false)
+		g.box(Vector3(k * 0.96, 0.66, 3.57), Vector3(0.22, 0.10, 0.04), MAT_HEAD, false)
+		g.box(Vector3(k * 0.98, 2.74, 3.56), Vector3(0.18, 0.08, 0.04), MAT_TAIL, false)
+		g.box(Vector3(k * 0.95, 0.26, 3.30), Vector3(0.32, 0.26, 0.04), MAT_RUBBER, false)
 		g.box(Vector3(k * 0.86, 0.72, -3.56), Vector3(0.34, 0.16, 0.05), MAT_HEAD, false)
 	g.box(Vector3(0, 0.42, 3.54), Vector3(w * 2.02, 0.24, 0.14), MAT_RUBBER, false)
 	g.box(Vector3(0, 0.42, -3.54), Vector3(w * 2.02, 0.24, 0.14), MAT_RUBBER, false)

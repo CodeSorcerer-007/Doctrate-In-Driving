@@ -119,13 +119,16 @@ void sky() {
 	}
 
 	if (sun_pow > 0.01) {
-		float sun_disc = smoothstep(0.9986, 0.9993, mu);
-		float sun_halo = smoothstep(0.964, 0.9994, mu);
-		col += sun_glow * (sun_halo * 0.52 + sun_disc * 2.8) * (1.0 - rain_amt * 0.90);
+		float storm_vis = 1.0 - smoothstep(0.18, 0.72, rain_amt);
+		float sun_disc = smoothstep(0.9991, 0.99955, mu);
+		float sun_corona = smoothstep(0.985, 0.99955, mu);
+		float sun_halo = smoothstep(0.945, 0.999, mu);
+		col += sun_glow * (sun_halo * 0.26 + sun_corona * 0.62 + sun_disc * 3.2) * storm_vis;
 	} else {
-		float moon = smoothstep(0.9986, 0.9992, mu);
-		float moon_glow = smoothstep(0.986, 0.9992, mu);
-		col += vec3(0.86, 0.92, 1.0) * (moon_glow * 0.24 + moon * 1.35) * (1.0 - rain_amt * 0.92);
+		float moon_vis = 1.0 - smoothstep(0.22, 0.76, rain_amt);
+		float moon = smoothstep(0.9990, 0.99945, mu);
+		float moon_glow = smoothstep(0.986, 0.9994, mu);
+		col += vec3(0.86, 0.92, 1.0) * (moon_glow * 0.20 + moon * 1.45) * moon_vis;
 		if (v.y > 0.07 && rain_amt < 0.7) {
 			float band = max(0.0, 1.0 - abs(v.x * 0.7 + v.z * 0.4 - v.y * 0.5) * 2.6);
 			band *= band;

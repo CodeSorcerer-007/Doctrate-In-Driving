@@ -69,9 +69,8 @@ void fragment() {
 	float spec_base = rs8 * rs4;
 	float spec_coat = rs16 * rs16;
 
-	// Raindrop micro-beads ONLY appear during actual rainfall (not dry Night!)
-	float rain_bead = smoothstep(0.18, 0.85, rain_amt);
-	float wet_glint = rain_bead * smoothstep(0.955, 0.995, fract(sin(dot(floor(obj_pos.xz * 52.0), vec2(12.9898, 78.233))) * 43758.5453)) * max(n.y, 0.0);
+	// Rain dampens micro-roughness smoothly instead of white stuck-pixel speckles!
+	float rain_sheen = smoothstep(0.18, 0.85, rain_amt);
 
 	vec3 col = COLOR.rgb;
 	float code = COLOR.a;
@@ -79,21 +78,20 @@ void fragment() {
 
 	if (code < 0.22) {
 		// Deep smoked automotive glass with seam-free mirror environment reflection
-		vec3 refl_g = sample_env(r, 0.35);
-		vec3 tint_glass = vec3(0.008, 0.018, 0.036);
-		col = tint_glass + refl_g * (0.40 + 0.58 * fresnel) + sun_tint * spec_coat * 1.15;
-		col += vec3(0.86, 0.93, 1.0) * wet_glint * 0.16;
+		vec3 refl_g = sample_env(r, 0.28);
+		vec3 tint_glass = vec3(0.006, 0.013, 0.026);
+		col = tint_glass + refl_g * (0.34 + 0.62 * fresnel) + sun_tint * spec_coat * 1.18;
 	} else if (code < 0.38) {
 		// Satin rubber tires / tire sidewalls / forged carbon trim / wheel-well cavity
 		vec3 refl_t = sample_env(r, 2.8);
 		vec3 amb = mix(vec3(0.32, 0.34, 0.40), vec3(0.16, 0.18, 0.26), night_amt);
 		float tyre_ao = smoothstep(-0.02, 0.45, obj_pos.y);
 		col = col * (amb + sun_tint * sun_dot * 0.65 + hemi * 0.22) * (0.68 + 0.32 * tyre_ao);
-		col += refl_t * (0.04 + 0.06 * rain_amt) * fresnel;
+		col += refl_t * (0.04 + 0.07 * rain_sheen) * fresnel;
 	} else if (code < 0.58) {
 		// Showroom dual-lobe metallic clearcoat automotive enamel
-		vec3 refl_base = sample_env(r, 1.55);
-		vec3 refl_coat = sample_env(r, 0.45);
+		vec3 refl_base = sample_env(r, mix(1.45, 0.95, rain_sheen));
+		vec3 refl_coat = sample_env(r, mix(0.42, 0.18, rain_sheen));
 		vec3 base = paint;
 		if (stripe > 0.5 && obj_pos.y > 0.50 && abs(abs(obj_pos.x) - 0.16) < 0.085) {
 			base = accent;
@@ -116,12 +114,11 @@ void fragment() {
 		vec3 diffuse = flop * (amb + sun_tint * sun_dot * 0.80 + hemi * 0.18) * (0.56 + 0.44 * ground_ao);
 
 		// Roughness-separated base metallic reflection + sharp clearcoat lacquer (soft roof roll-off)
-		float refl_w = mix(0.22, 0.50, clamp(metallic + rain_amt * 0.16, 0.0, 1.0)) * (1.0 - dmg_mark * 0.72);
-		float sky_roof_damp = 1.0 - max(0.0, n.y) * 0.42;
-		col = diffuse + refl_base * (refl_w * (0.34 + 0.66 * fresnel) * sky_roof_damp) + refl_coat * (0.24 * clearcoat + 0.06 * hemi);
-		col += base * (flake - 0.5) * 0.048 * metallic * flake_mask;
-		col += sun_tint * (spec_base * 0.28 + spec_coat * 0.88) * (0.82 + 0.34 * metallic) * (1.0 - dmg_mark * 0.74) * (0.72 + 0.28 * (1.0 - max(0.0, n.y)));
-		col += vec3(0.92, 0.96, 1.0) * wet_glint * 0.18;
+		float refl_w = mix(0.24, 0.54, clamp(metallic + rain_sheen * 0.18, 0.0, 1.0)) * (1.0 - dmg_mark * 0.72);
+		float sky_roof_damp = 1.0 - max(0.0, n.y) * 0.38;
+		col = diffuse + refl_base * (refl_w * (0.36 + 0.64 * fresnel) * sky_roof_damp) + refl_coat * (0.28 * clearcoat + 0.06 * hemi);
+		col += base * (flake - 0.5) * 0.045 * metallic * flake_mask;
+		col += sun_tint * (spec_base * 0.28 + spec_coat * (0.90 + rain_sheen * 0.25)) * (0.82 + 0.34 * metallic) * (1.0 - dmg_mark * 0.74) * (0.72 + 0.28 * (1.0 - max(0.0, n.y)));
 		col += mix(sun_tint, vec3(0.56, 0.82, 1.0), night_amt) * om2 * om * 0.16;
 	} else if (code < 0.70) {
 		col = braking ? vec3(2.8, 0.28, 0.10) : vec3(1.25, 0.032, 0.025) * (0.88 + 0.68 * night_amt);

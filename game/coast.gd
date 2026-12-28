@@ -182,14 +182,16 @@ func build_biome(biome_id: int, force := false) -> void:
 func _build_sailboats() -> void:
 	for i in 6:
 		var bg := Geo.new()
-		# Sleek hull + cabin + mast + main & jib sails!
-		bg.box(Vector3(0, 0.35, 0), Vector3(1.9, 0.85, 6.2), Color(0.95, 0.94, 0.90, SOLID), false)
-		bg.box(Vector3(0, 0.92, -0.3), Vector3(1.3, 0.45, 2.2), Color(0.18, 0.24, 0.34, SOLID), false)
-		bg.pole(Vector3(0, 0.8, 0), Vector3(0, 8.6, 0), 0.11, Color(0.45, 0.44, 0.42, SOLID), 0.06, 6)
-		bg.face(Vector3(0, 1.4, 0.12), Vector3(0, 8.2, 0.12), Vector3(0, 1.4, 3.2), Vector3(0, 1.4, 3.2), Color(0.99, 0.97, 0.92, EMISSIVE))
-		bg.face(Vector3(0, 1.6, -0.15), Vector3(0, 6.8, -0.15), Vector3(0, 1.6, -2.5), Vector3(0, 1.6, -2.5), Color(0.96, 0.88, 0.78, EMISSIVE))
+		# Sleek tapered hull, shaded cabin, mast, boom & realistic off-white sails (not emissive!)
+		bg.pole(Vector3(0, 0.24, -2.9), Vector3(0, 0.42, 0.2), 0.30, Color(0.86, 0.84, 0.80, SOLID), 0.95, 7)
+		bg.pole(Vector3(0, 0.42, 0.2), Vector3(0, 0.44, 3.1), 0.95, Color(0.86, 0.84, 0.80, SOLID), 0.72, 7)
+		bg.box(Vector3(0, 0.90, -0.35), Vector3(1.18, 0.42, 2.05), Color(0.20, 0.28, 0.40, SOLID), false)
+		bg.pole(Vector3(0, 0.85, 0), Vector3(0, 8.6, 0), 0.09, Color(0.36, 0.38, 0.40, SOLID), 0.05, 6)
+		bg.pole(Vector3(0, 1.50, 0), Vector3(0, 1.50, 3.15), 0.06, Color(0.36, 0.38, 0.40, SOLID), 0.05, 6)
+		bg.face(Vector3(0, 1.52, 0.12), Vector3(0, 8.2, 0.12), Vector3(0.22, 1.52, 3.15), Vector3(0.22, 1.52, 3.15), Color(0.95, 0.90, 0.84, SOLID))
+		bg.face(Vector3(0, 1.60, -0.14), Vector3(0, 6.8, -0.14), Vector3(0.18, 1.60, -2.45), Vector3(0.18, 1.60, -2.45), Color(0.92, 0.85, 0.78, SOLID))
 		var bnode := Geo.instance(sailboats_root, bg.mesh(distant_mat))
-		bnode.position = Vector3(rng.randf_range(-145.0, -40.0), -0.8, -rng.randf_range(36.0, 310.0))
+		bnode.position = Vector3(rng.randf_range(-145.0, -40.0), -0.86, -rng.randf_range(36.0, 310.0))
 		bnode.rotation.y = rng.randf_range(-0.35, 0.35)
 		sailboats.append({"node": bnode, "phase": randf() * TAU})
 
@@ -520,17 +522,16 @@ func _cactus(g: Geo, x: float, z: float) -> void:
 	g.pole(Vector3(x + 0.65, 1.65, z), Vector3(x + 0.65, 2.45, z), 0.12, c, 0.10, 5)
 
 func _canyon_arch(g: Geo) -> void:
-	var c1 := Color(0.68, 0.34, 0.22, SOLID)
-	var c2 := Color(0.54, 0.26, 0.18, SOLID)
-	var c3 := Color(0.76, 0.42, 0.26, SOLID)
-	# Organic curving natural sandstone arch (replaces boxy straight girder!)
-	for side in [-1.0, 1.0]:
-		g.pole(Vector3(side * 16.2, -0.3, -32.0), Vector3(side * 14.0, 6.2, -32.0), 5.6, c1, 4.1, 10, false)
-		g.pole(Vector3(side * 14.0, 5.8, -32.0), Vector3(side * 10.6, 11.4, -32.0), 4.2, c2, 3.0, 10, false)
-		g.pole(Vector3(side * 10.6, 10.8, -32.0), Vector3(side * 5.2, 14.2, -32.0), 3.1, c1, 2.3, 9, false)
-	g.pole(Vector3(-5.8, 14.1, -32.0), Vector3(0.0, 15.1, -32.0), 2.4, c3, 2.1, 9, false)
-	g.pole(Vector3(5.8, 14.1, -32.0), Vector3(0.0, 15.1, -32.0), 2.4, c3, 2.1, 9, false)
-	g.pole(Vector3(0.0, 14.8, -32.0), Vector3(0.0, 16.9, -32.0), 7.4, c2, 4.8, 10, false)
+	# Uniform base sandstone so road.gdshader procedural horizontal strata flows seamlessly across the arch!
+	var stone := Color(0.68, 0.35, 0.22, SOLID)
+	for seg in 12:
+		var t0 := float(seg) / 12.0 * PI
+		var t1 := float(seg + 1) / 12.0 * PI
+		var p0 := Vector3(cos(t0) * 16.0, sin(t0) * 15.0 - 0.4, -32.0)
+		var p1 := Vector3(cos(t1) * 16.0, sin(t1) * 15.0 - 0.4, -32.0)
+		var r0 := lerpf(5.6, 2.35, sin(t0))
+		var r1 := lerpf(5.6, 2.35, sin(t1))
+		g.pole(p0, p1, r0, stone, r1, 12, true)
 
 func _canyon_mesa(g: Geo, x: float, z: float, h: float, seed_i: int) -> void:
 	var pal := [Color(0.70, 0.35, 0.23, SOLID), Color(0.56, 0.28, 0.21, SOLID), Color(0.78, 0.44, 0.27, SOLID)]
@@ -569,42 +570,45 @@ func _neon_arch(g: Geo, id: int) -> void:
 
 func _palm(g: Geo, x: float, z: float, h: float) -> void:
 	var p := Vector3(x, 0, z)
-	var crown := p + Vector3(rng.randf_range(-1.2, 1.2), h, 0)
-	var mid := p.lerp(crown, 0.52) + Vector3(0.26, 0, 0.22)
-	g.pole(p, mid, 0.25, Color(0.35, 0.26, 0.21, SOLID), 0.17, 7)
-	g.pole(mid, crown, 0.17, Color(0.45, 0.33, 0.25, SOLID), 0.13, 7)
-	# Subtle coconuts cluster right under fronds
+	# Gentle coastal lean curved across 3 tapered bark segments
+	var lean := rng.randf_range(-1.4, 1.4)
+	var p1 := p + Vector3(lean * 0.28, h * 0.36, rng.randf_range(-0.18, 0.18))
+	var p2 := p + Vector3(lean * 0.72, h * 0.72, rng.randf_range(-0.22, 0.22))
+	var crown := p + Vector3(lean, h, 0.0)
+	g.pole(p, p1, 0.27, Color(0.32, 0.24, 0.19, SOLID), 0.21, 7)
+	g.pole(p1, p2, 0.21, Color(0.39, 0.29, 0.22, SOLID), 0.16, 7)
+	g.pole(p2, crown, 0.16, Color(0.45, 0.34, 0.26, SOLID), 0.12, 7)
 	for ck in 3:
 		var ca := float(ck) * TAU / 3.0
-		g.box(crown + Vector3(cos(ca) * 0.26, -0.22, sin(ca) * 0.26), Vector3(0.26, 0.26, 0.26), Color(0.32, 0.20, 0.10, SOLID), false)
+		g.box(crown + Vector3(cos(ca) * 0.26, -0.22, sin(ca) * 0.26), Vector3(0.24, 0.24, 0.24), Color(0.30, 0.19, 0.10, SOLID), false)
 	for i in 14:
 		var a := float(i) * 2.4
 		var dir := Vector3(cos(a), 0, sin(a))
 		var side := Vector3(-dir.z, 0, dir.x)
-		var length := rng.randf_range(2.4, 3.8)
+		var length := rng.randf_range(2.5, 3.9)
 		var up := 1.0 - float(i) * 0.15
-		var col := Color(0.36, 0.56, 0.22, SOLID).lerp(Color(0.08, 0.22, 0.16, SOLID), float(i) / 14.0)
+		var col := Color(0.34, 0.52, 0.20, SOLID).lerp(Color(0.08, 0.22, 0.15, SOLID), float(i) / 14.0)
 		var last := crown
 		for j in range(1, 5):
 			var t := float(j) / 4.0
-			var tip := crown + dir * t * length + Vector3.UP * (up * t + sin(t * PI) * 0.94)
-			var w := (1.08 - t) * 0.50
+			var tip := crown + dir * t * length + Vector3.UP * (up * t + sin(t * PI) * 0.90 - t * t * 0.55)
+			var w := (1.08 - t) * 0.48
 			for k in [-1, 1]:
-				var leaf: Vector3 = side * float(k) * w - dir * 0.26 - Vector3.UP * 0.22
-				g.face(last, tip, tip + leaf, last + leaf * 0.78, col if k < 0 else Color(col.r * 0.84, col.g * 0.84, col.b * 0.84, SOLID))
+				var leaf: Vector3 = side * float(k) * w - dir * 0.24 - Vector3.UP * 0.24
+				g.face(last, tip, tip + leaf, last + leaf * 0.78, col if k < 0 else Color(col.r * 0.82, col.g * 0.82, col.b * 0.82, SOLID))
 			last = tip
 
 func _pine(g: Geo, x: float, z: float, h: float) -> void:
 	var p := Vector3(x, 0, z)
-	# Soft dark ground shadow patch beneath pine canopy
 	g.pole(p + Vector3.UP * 0.01, p + Vector3.UP * 0.04, 1.55 * (h / 5.0), Color(0.18, 0.12, 0.09, 0.32), 0.15, 8, false)
-	g.pole(p, p + Vector3.UP * (h * 0.38), 0.24, Color(0.28, 0.19, 0.13, SOLID), 0.15, 6)
-	var greens := [Color(0.12, 0.24, 0.16, SOLID), Color(0.15, 0.30, 0.19, SOLID), Color(0.19, 0.34, 0.22, SOLID), Color(0.22, 0.38, 0.24, SOLID)]
-	for layer in 4:
-		var y0 := h * (0.24 + layer * 0.175)
-		var y1 := y0 + h * 0.29
-		var r := (1.92 - layer * 0.38) * (h / 5.0)
-		g.pole(p + Vector3.UP * y0, p + Vector3.UP * y1, r, greens[layer], 0.08, 8, false)
+	g.pole(p, p + Vector3.UP * (h * 0.40), 0.23, Color(0.28, 0.19, 0.13, SOLID), 0.14, 6)
+	var greens := [Color(0.10, 0.22, 0.14, SOLID), Color(0.13, 0.26, 0.16, SOLID), Color(0.16, 0.30, 0.18, SOLID), Color(0.19, 0.34, 0.21, SOLID), Color(0.22, 0.37, 0.23, SOLID)]
+	var tilt := Vector3(rng.randf_range(-0.18, 0.18), 0.0, rng.randf_range(-0.18, 0.18))
+	for layer in 5:
+		var y0 := h * (0.20 + layer * 0.155)
+		var y1 := y0 + h * 0.24
+		var r := (2.05 - layer * 0.36) * (h / 5.2) * rng.randf_range(0.92, 1.08)
+		g.pole(p + Vector3.UP * y0 + tilt * (float(layer) * 0.35), p + Vector3.UP * y1 + tilt * (float(layer + 1) * 0.35), r, greens[layer], 0.14 + (0.04 if layer < 4 else -0.06), 7, false)
 
 func _building(g: Geo, p: Vector3, w: float, h: float, depth: float, kind: int, biome_id: int) -> void:
 	var stones := [
@@ -633,11 +637,11 @@ func _building(g: Geo, p: Vector3, w: float, h: float, depth: float, kind: int, 
 		g.box(p + Vector3.UP * (h + 11.4), Vector3(0.50, 0.50, 0.50), Color(1.0, 0.14, 0.12, EMISSIVE), false)
 	for i in range(1, int(h / 3.4) + 1):
 		var y := float(i) * 3.4
-		g.box(p + Vector3.UP * y, Vector3(w + 0.68, 0.44, depth + 0.68), stone, false)
+		g.box(p + Vector3.UP * y, Vector3(w + 0.22, 0.28, depth + 0.22), stone, false)
 	for i in 5:
 		var t := float(i) / 4.0 - 0.5
 		var fin_x := -w * 0.5 if p.x > 0 else w * 0.5
-		g.box(p + Vector3(fin_x, h * 0.5, t * depth), Vector3(0.28, h, 0.38), stone, false)
+		g.box(p + Vector3(fin_x, h * 0.5, t * depth), Vector3(0.22, h, 0.28), stone, false)
 	var face_x := -w * 0.5 if p.x > 0 else w * 0.5
 	var dir_in := -1.0 if p.x > 0 else 1.0
 	var awning_col: Color = [Color(0.08, 0.56, 0.60, SOLID), Color(0.82, 0.32, 0.22, SOLID), Color(0.18, 0.32, 0.58, SOLID)][kind % 3]
@@ -667,8 +671,8 @@ func _build_backdrop(biome_id: int) -> void:
 	for side in [-1, 1]:
 		# Smooth rolling coastal headlands / canyon mesas (no spiky sawtooth triangles!)
 		for layer in 2:
-			var m_lit := Color(0.56, 0.44, 0.50, SOLID) if layer == 0 else Color(0.42, 0.35, 0.44, SOLID)
-			var m_shd := Color(0.32, 0.29, 0.42, SOLID) if layer == 0 else Color(0.25, 0.24, 0.36, SOLID)
+			var m_lit := Color(0.24, 0.22, 0.34, SOLID) if layer == 0 else Color(0.16, 0.17, 0.30, SOLID)
+			var m_shd := Color(0.12, 0.13, 0.24, SOLID) if layer == 0 else Color(0.10, 0.12, 0.22, SOLID)
 			if is_canyon:
 				m_lit = Color(0.76, 0.40, 0.26, SOLID) if layer == 0 else Color(0.58, 0.29, 0.21, SOLID)
 				m_shd = Color(0.42, 0.21, 0.20, SOLID) if layer == 0 else Color(0.30, 0.16, 0.17, SOLID)
@@ -685,10 +689,10 @@ func _build_backdrop(biome_id: int) -> void:
 				var broad := 18.0 + (26.0 if is_canyon else 16.0) * (0.5 + 0.5 * sin(t))
 				var mid := 8.5 * (0.5 + 0.5 * sin(t * 2.1 + 1.3))
 				var roll := 4.5 * (0.5 + 0.5 * cos(t * 3.3 - 0.5))
-				var h_val := broad + mid + roll
-				# Slight broad dip on Sunset Coast sea side for open ocean horizon feel
-				if biome_id == Drive.BIOME_COAST and j < steps / 3:
-					h_val *= 0.62
+				var h_val := (broad + mid + roll) * (0.68 if biome_id == Drive.BIOME_COAST else 1.0)
+				# Broad low dip on Sunset Coast sea side for open Pacific sunset horizon feel
+				if biome_id == Drive.BIOME_COAST and j < steps / 2:
+					h_val *= lerpf(0.32, 1.0, float(j) / float(steps / 2))
 				heights[j] = h_val
 			for j in steps:
 				var x0 := -540.0 + float(j) * span

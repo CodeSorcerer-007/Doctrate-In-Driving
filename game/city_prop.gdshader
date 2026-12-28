@@ -70,12 +70,12 @@ void fragment() {
 		float om = clamp(1.0 + vdir.y, 0.0, 1.0);
 		float fres = om * om * om;
 
-		// Realistic charcoal urban asphalt (visible aggregate, tire shadows & markings!)
-		vec3 base_a = col * 0.86;
-		base_a = mix(base_a, base_a * 0.62, night_amt * 0.66);
-		base_a = mix(base_a, base_a * 0.72, rain_amt * 0.38);
-		base_a *= 1.0 - damp * 0.20 - puddle * 0.22;
-		col = base_a + vec3((fine - 0.5) * 0.056 + (mid - 0.5) * 0.040);
+		// Realistic dark charcoal urban asphalt (wet asphalt gets darker & richer, never milky!)
+		vec3 base_a = col * 0.82;
+		base_a = mix(base_a, base_a * 0.58, night_amt * 0.66);
+		base_a = mix(base_a, base_a * 0.56, rain_amt * 0.48);
+		base_a *= 1.0 - damp * 0.22 - puddle * 0.26;
+		col = base_a + vec3((fine - 0.5) * 0.052 + (mid - 0.5) * 0.036);
 
 		// Subtle gutter AO hugging every curb on the 72m grid (grounds kerbs into asphalt!)
 		float gx = mod(wp.x + 36.0, 72.0) - 36.0;
@@ -83,67 +83,77 @@ void fragment() {
 		float in_ns = step(abs(gx), 7.2) * step(7.2, abs(gz));
 		float in_ew = step(abs(gz), 7.2) * step(7.2, abs(gx));
 		float curb_d = max(in_ns * smoothstep(5.9, 7.05, abs(gx)), in_ew * smoothstep(5.9, 7.05, abs(gz)));
-		col *= 1.0 - curb_d * 0.40;
+		col *= 1.0 - curb_d * 0.42;
 
 		float rs = max(0.0, dot(refl, sdir));
 		float rs2 = rs * rs;
 		float rs4 = rs2 * rs2;
 		float rs8 = rs4 * rs4;
-		float spec = mix(rs8 * 0.18, rs8 * rs8 * 1.25, clamp(wet * 0.45 + puddle * 0.55, 0.0, 1.0));
-		col += sun_tint * spec * (0.12 + 0.44 * wet + 0.58 * puddle) * (1.0 - night_amt * 0.80);
+		float spec = mix(rs8 * 0.14, rs8 * rs8 * 1.15, clamp(wet * 0.45 + puddle * 0.55, 0.0, 1.0));
+		col += sun_tint * spec * (0.09 + 0.34 * wet + 0.44 * puddle) * (1.0 - night_amt * 0.82) * (1.0 - rain_amt * 0.55);
 
 		// Streetlamp pools near intersections & mid-block avenues (72m grid!)
 		float j_d = length(vec2(gx, gz));
 		float lp = max(0.0, 1.0 - j_d * 0.052);
 		vec3 lamp_c = mix(vec3(1.0, 0.78, 0.48), vec3(0.56, 0.82, 1.0), night_amt * 0.40);
-		col += lamp_c * lp * lp * (0.04 + 0.30 * max(night_amt, rain_amt * 0.42)) * (0.65 + 0.55 * puddle);
+		col += lamp_c * lp * lp * (0.04 + 0.26 * max(night_amt, rain_amt * 0.38)) * (0.65 + 0.55 * puddle);
 
-		// Sky + balanced slate-indigo / warm streetlamp puddle reflections (no garish pink splotches!)
+		// Restrained slate-indigo / warm streetlamp puddle reflections
 		float neon_t = sin(wp.x * 0.08 + wp.z * 0.06) * 0.5 + 0.5;
-		vec3 night_ref = mix(vec3(0.06, 0.13, 0.24), vec3(0.18, 0.14, 0.12), neon_t * 0.55);
-		vec3 ref_sky = mix(fog_color * 0.42, night_ref, night_amt);
-		col = mix(col, ref_sky * 0.92, clamp(puddle * 0.36 * fres, 0.0, 0.36));
-		col += ref_sky * (wet * 0.05 + puddle * 0.26) * fres * 0.34;
+		vec3 night_ref = mix(vec3(0.04, 0.10, 0.20), vec3(0.15, 0.12, 0.10), neon_t * 0.55);
+		vec3 day_ref = mix(vec3(0.16, 0.22, 0.30), fog_color * 0.36, 0.40 * (1.0 - rain_amt * 0.65));
+		vec3 ref_sky = mix(day_ref, night_ref, night_amt);
+		col = mix(col, ref_sky, clamp(puddle * 0.28 * fres, 0.0, 0.28));
+		col += ref_sky * (wet * 0.04 + puddle * 0.20) * fres * 0.24;
 
-		// Subtle raindrop ripples inside puddles
-		if (rain_amt > 0.12 && puddle > 0.08) {
-			vec2 cell = floor(p * 1.35);
-			vec2 lf = fract(p * 1.35) - 0.5;
-			float rnd = hash21(cell);
-			float age = fract(time_sec * 1.55 + rnd * 5.0);
-			float dist = length(lf - (vec2(rnd, fract(rnd * 17.3)) - 0.5) * 0.32);
-			float ring = smoothstep(0.015, 0.0, abs(dist - age * 0.42)) * (1.0 - age);
-			col += vec3(0.76, 0.88, 1.0) * ring * puddle * rain_amt * 0.18;
+		// Dual staggered jittered raindrop ripples (soft & organic, zero polka-dot grid!)
+		float rip_fade = 1.0 - smoothstep(14.0, 42.0, cam_dist);
+		if (rain_amt > 0.12 && puddle > 0.14 && rip_fade > 0.02) {
+			vec2 c1 = floor(p * 1.15);
+			vec2 f1 = fract(p * 1.15) - 0.5;
+			float r1 = hash21(c1);
+			float a1 = fract(time_sec * 1.35 + r1 * 6.7);
+			float d1 = length(f1 - (vec2(fract(r1 * 13.7), fract(r1 * 29.1)) - 0.5) * 0.52);
+			float ring1 = smoothstep(0.028, 0.004, abs(d1 - a1 * 0.30)) * (1.0 - a1) * (1.0 - a1) * step(0.42, r1);
+			vec2 p2 = p * 1.73 + vec2(3.17, 7.41);
+			vec2 c2 = floor(p2);
+			vec2 f2 = fract(p2) - 0.5;
+			float r2 = hash21(c2 + 17.3);
+			float a2 = fract(time_sec * 1.65 + r2 * 8.3);
+			float d2 = length(f2 - (vec2(fract(r2 * 19.3), fract(r2 * 7.7)) - 0.5) * 0.52);
+			float ring2 = smoothstep(0.024, 0.004, abs(d2 - a2 * 0.26)) * (1.0 - a2) * (1.0 - a2) * step(0.48, r2);
+			col += vec3(0.72, 0.84, 0.96) * (ring1 + ring2) * puddle * rain_amt * rip_fade * 0.085;
 		}
 
-		// Heading-aware dynamic twin headlight cones (smooth origin fade!)
+		// Heading-aware dynamic twin headlight cones (night/rain-gated, smooth origin!)
 		vec2 dp = wp.xz - vec2(player_x, player_z);
 		float fwd = dp.x * player_fwd_x + dp.y * player_fwd_z;
 		float side = dp.x * (-player_fwd_z) + dp.y * player_fwd_x;
-		if (headlights_on > 0.01) {
-			float env_f = smoothstep(1.2, 3.6, fwd) * smoothstep(46.0, 10.0, fwd);
+		float hl_vis = headlights_on * clamp(night_amt * 0.88 + rain_amt * 0.48 + 0.08, 0.0, 1.0);
+		if (hl_vis > 0.02) {
+			float env_f = smoothstep(1.4, 3.8, fwd) * smoothstep(46.0, 10.0, fwd);
 			if (env_f > 0.002) {
-				float inv_s = 1.0 / (1.35 + max(fwd, 0.0) * 0.18);
-				float qL = max(0.0, 1.0 - abs(side + 0.72) * inv_s);
-				float qR = max(0.0, 1.0 - abs(side - 0.72) * inv_s);
-				col += vec3(1.16, 1.04, 0.78) * (qL * qL + qR * qR) * env_f * headlights_on * (0.34 + 0.34 * night_amt + 0.14 * wet);
+				float inv_s = 1.0 / (1.28 + max(fwd, 0.0) * 0.16);
+				float qL = max(0.0, 1.0 - abs(side + 0.70) * inv_s);
+				float qR = max(0.0, 1.0 - abs(side - 0.70) * inv_s);
+				col += vec3(1.10, 1.00, 0.78) * (qL * qL + qR * qR) * env_f * hl_vis * (0.28 + 0.28 * night_amt + 0.10 * wet);
 			}
 		}
 
-		// Smooth twin-taillight / brake-light crimson wash behind player (ZERO razor-sharp rectangle!)
-		float env_b = smoothstep(-1.1, -2.55, fwd) * smoothstep(-9.2, -2.6, fwd);
+		// Restrained twin-taillight sheen (subtle when cruising; crimson bloom when braking!)
+		float env_b = smoothstep(-1.4, -2.75, fwd) * smoothstep(mix(-5.0, -7.8, player_braking), -2.6, fwd);
 		if (env_b > 0.002) {
-			float rxL = (side + 0.64) * 0.80;
-			float rxR = (side - 0.64) * 0.80;
-			float tg = exp(-rxL * rxL * 2.2) + exp(-rxR * rxR * 2.2);
-			float vis_str = mix(0.04 + 0.15 * night_amt + 0.12 * wet, 0.44 + 0.42 * wet + 0.24 * night_amt, player_braking);
-			col += vec3(1.15, 0.08, 0.03) * tg * env_b * vis_str * (0.55 + 0.65 * puddle);
+			float rxL = (side + 0.64) * 1.12;
+			float rxR = (side - 0.64) * 1.12;
+			float tg = exp(-rxL * rxL * 2.8) + exp(-rxR * rxR * 2.8);
+			float vis_str = mix(0.015 + 0.055 * night_amt + 0.045 * wet, 0.28 + 0.22 * wet + 0.16 * night_amt, player_braking);
+			col += vec3(1.05, 0.07, 0.03) * tg * env_b * vis_str * (0.52 + 0.55 * puddle);
 		}
 
-		// Neon underglow shines subtly out from side sills (keeps center underbody shadow dark & grounded!)
+		// Neon underglow hugs side sills tightly (zero cyan puffs bleeding behind rear wheel arches!)
 		if (underglow_on > 0.01) {
-			float sill = smoothstep(0.68, 1.05, abs(side)) * smoothstep(2.05, 1.08, abs(side)) * smoothstep(2.25, 1.25, abs(fwd));
-			col += underglow_col * sill * underglow_on * (0.20 + 0.42 * max(night_amt, rain_amt * 0.38));
+			float sill = smoothstep(0.76, 1.02, abs(side)) * smoothstep(1.62, 1.04, abs(side)) * smoothstep(1.85, 1.05, abs(fwd));
+			col += underglow_col * sill * underglow_on * (0.14 + 0.30 * max(night_amt, rain_amt * 0.35));
 		}
 	} else if (code < 0.45) {
 		// === SIDEWALKS, CURBS, CROSSWALKS, LANE ARROWS ===
@@ -176,33 +186,34 @@ void fragment() {
 		float ao = smoothstep(0.0, 10.5, wp.y) * 0.32 + 0.68;
 
 		// Soft spandrel concrete vs smooth-blended glass mask (zero black aliasing edges!)
-		float glass_m = smoothstep(0.10, 0.26, ft.a);
-		vec3 concrete_tone = col * ft.rgb * mix(0.86, 1.06, b_rnd);
-		vec3 wall_lit = concrete_tone * mix(ambient_tint * 0.90, sun_tint * 1.16, ndl * 0.82 + 0.18) * ao;
-		vec3 wall_col = wall_lit * mix(1.0, 0.28, night_amt * 0.80);
+		vec3 concrete_tone = col * ft.rgb * mix(0.84, 1.04, b_rnd);
+		vec3 wall_lit = concrete_tone * mix(ambient_tint * 0.90, sun_tint * 1.14, ndl * 0.80 + 0.20) * ao;
+		vec3 wall_col = wall_lit * mix(1.0, 0.24, night_amt * 0.82);
 
-		// Ground-floor podium retail storefront glazing with multi-pane mullions & natural lit mix!
+		// Ground-floor podium retail storefront glazing with crisp mullions & natural warm depth!
 		float is_podium = 1.0 - smoothstep(3.8, 4.3, wp.y);
 		float s_coord = abs(n.x) > 0.5 ? wp.z : wp.x;
 		float shop_bay = fract(s_coord / 4.2);
 		float bay_id = floor(s_coord / 4.2);
 		float sub_pane = fract(s_coord / 1.4);
 		float sub_mull = smoothstep(0.05, 0.11, sub_pane) * smoothstep(0.95, 0.89, sub_pane);
-		float shop_glass = smoothstep(0.08, 0.14, shop_bay) * smoothstep(0.92, 0.86, shop_bay) * smoothstep(0.55, 0.72, wp.y) * smoothstep(3.55, 3.30, wp.y) * sub_mull;
+		float shop_glass = smoothstep(0.08, 0.14, shop_bay) * smoothstep(0.92, 0.86, shop_bay) * smoothstep(0.55, 0.72, wp.y) * smoothstep(3.48, 3.22, wp.y) * sub_mull;
 		float shop_rnd = hash21(vec2(bay_id + b_rnd * 17.0, bid.x * 3.1 + bid.y * 5.7));
-		float shop_open = step(0.42, shop_rnd);
-		float shop_grad = 0.45 + 0.55 * smoothstep(0.6, 3.2, wp.y);
-		vec3 shop_tint = mix(vec3(0.92, 0.68, 0.36), vec3(0.42, 0.72, 0.96), step(0.76, shop_rnd));
-		vec3 shop_dark = mix(vec3(0.09, 0.12, 0.18), fog_color * 0.48, 0.35 * (1.0 - night_amt));
-		vec3 shop_col = mix(shop_dark, shop_tint * shop_grad * 0.76, shop_open * (0.22 + 0.74 * night_amt));
-		wall_col = mix(wall_col, mix(col * 0.24 * mix(1.0, 0.36, night_amt), shop_col, shop_glass), is_podium * 0.90);
+		float shop_open = step(0.45, shop_rnd);
+		float shop_grad = 0.36 + 0.64 * smoothstep(0.6, 3.2, wp.y);
+		// Subtle interior shelf/display horizon shadow inside shopfront
+		float shelf_ao = 0.62 + 0.38 * smoothstep(0.8, 2.0, wp.y);
+		vec3 shop_tint = mix(vec3(0.88, 0.64, 0.34), vec3(0.42, 0.68, 0.90), step(0.76, shop_rnd));
+		vec3 shop_dark = mix(vec3(0.06, 0.09, 0.14), fog_color * 0.38, 0.28 * (1.0 - night_amt));
+		vec3 shop_col = mix(shop_dark, shop_tint * shop_grad * shelf_ao * 0.74, shop_open * (0.16 + 0.76 * night_amt));
+		wall_col = mix(wall_col, mix(col * 0.22 * mix(1.0, 0.32, night_amt), shop_col, shop_glass), is_podium * 0.92);
 
 		// Upper-floor reflective curtain-wall glass (cell-hashed lighting = ZERO glowing hollow outlines!)
 		float sky_r = smoothstep(-0.14, 0.48, vdir.y);
-		vec3 ref_c = mix(fog_color * 0.80, mix(vec3(0.14, 0.38, 0.72), vec3(0.03, 0.08, 0.22), night_amt), sky_r);
+		vec3 ref_c = mix(fog_color * 0.72, mix(vec3(0.14, 0.36, 0.68), vec3(0.03, 0.08, 0.22), night_amt), sky_r);
 		float om = clamp(1.0 - max(0.0, dot(n, -vdir)), 0.0, 1.0);
-		float g_fres = 0.26 + 0.52 * om * om;
-		vec3 dark_glass = mix(col * vec3(0.16, 0.22, 0.32), ref_c, g_fres);
+		float g_fres = 0.28 + 0.50 * om * om;
+		vec3 dark_glass = mix(vec3(0.09, 0.13, 0.20) + col * 0.08, ref_c, g_fres);
 		vec2 cell_id = floor(f_uv * 8.0);
 		float floor_v = fract(-f_uv.y * 8.0);
 		float cell_rnd = hash21(cell_id + bid * 7.31);
@@ -210,20 +221,20 @@ void fragment() {
 		float occ_score = cell_rnd * 0.72 + floor_rnd * 0.28;
 		float is_lit = step(mix(0.90, 0.56, night_amt), occ_score);
 		float warm_flag = step(0.32, hash21(cell_id * 1.7 + bid * 3.1));
-		vec3 int_tint = mix(vec3(0.40, 0.76, 1.04), vec3(1.10, 0.78, 0.42), warm_flag);
-		float ceiling_glow = 0.38 + 0.62 * smoothstep(0.0, 0.85, 1.0 - floor_v);
+		vec3 int_tint = mix(vec3(0.40, 0.74, 1.02), vec3(1.08, 0.76, 0.40), warm_flag);
+		float ceiling_glow = 0.36 + 0.64 * smoothstep(0.0, 0.85, 1.0 - floor_v);
 		float blind_shade = 1.0 - step(0.62 + cell_rnd * 0.30, 1.0 - floor_v) * 0.38;
-		vec3 interior = int_tint * ceiling_glow * blind_shade * (0.48 + 0.48 * cell_rnd);
-		vec3 upper_glass = mix(dark_glass * mix(1.0, 0.28, night_amt), interior, is_lit * mix(0.14, 0.88, night_amt));
-		upper_glass *= (0.76 + 0.24 * ao);
+		vec3 interior = int_tint * ceiling_glow * blind_shade * (0.46 + 0.48 * cell_rnd);
+		vec3 upper_glass = mix(dark_glass * mix(1.0, 0.24, night_amt), interior, is_lit * mix(0.12, 0.86, night_amt));
+		upper_glass *= (0.78 + 0.22 * ao);
 
-		col = mix(wall_col, upper_glass, smoothstep(0.24, 0.42, ft.a) * (1.0 - is_podium));
-		// Subtle warm streetlamp bounce along lower facade at night
+		col = mix(wall_col, upper_glass, smoothstep(0.22, 0.56, ft.a) * (1.0 - is_podium));
+		// Subtle warm street-level bounce along lower facade at night
 		float low_bounce = exp(-wp.y * 0.14) * night_amt;
 		col += vec3(0.92, 0.68, 0.40) * low_bounce * 0.08;
 	} else if (code < 0.90) {
 		// === GLOWING TRAFFIC LIGHTS, NEON SIGNS, BARRICADE BEACONS ===
-		col = col * (1.32 + 0.88 * night_amt);
+		col = col * (1.28 + 0.84 * night_amt);
 		fog_scale = 0.34;
 	} else {
 		// === TREES, FOLIAGE, PROPS, AWNINGS, ROOFTOP DETAILS ===

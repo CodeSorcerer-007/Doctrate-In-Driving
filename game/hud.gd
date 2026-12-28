@@ -785,7 +785,7 @@ func driving() -> void:
 			var tb := Rect2(w * 0.5 - 122, 136 if game.show_fps else 108, 244, 48)
 			panel(tb, Color(INK.r, INK.g, INK.b, 0.90), 16, bcol, true)
 			label("%s  •  %d M" % [str(nj2.label), roundi(float(nj2.dist))], tb.get_center().x, tb.position.y + 24, 20, bcol, true, 0.5)
-			var hint_t: String = "BLINKER ON ✓" if (sig_match and turn_v != 0) else ("USE %s BLINKER" % ("◄" if turn_v < 0 else "►") if turn_v != 0 else str(["GREEN", "AMBER", "RED — STOP"][st2]))
+			var hint_t: String = "BLINKER ON ✓" if (sig_match and turn_v != 0) else (("LEFT BLINKER" if turn_v < 0 else "RIGHT BLINKER") if turn_v != 0 else str(["GREEN", "AMBER", "RED — STOP"][st2]))
 			label(hint_t, tb.get_center().x, tb.position.y + 41, 10, accent if (sig_match and turn_v != 0) else (AMBER if st2 == 1 else (alert_c if st2 == 2 else MUTED)), true, 0.5)
 		if cs.drift_active:
 			_mini_bar(Rect2(PAD, badge_y, 240, 28), "DRIFT %dM" % roundi(cs.drift_chain), clampf(cs.drift_chain / 45.0, 0.1, 1.0), CYAN)
@@ -830,14 +830,17 @@ func driving() -> void:
 		panel(Rect2(PAD, badge_y, 178, 28), Color(INK.r, INK.g, INK.b, 0.88), 14, AMBER)
 		label("♪ " + str(game.sound_cue), PAD + 12, badge_y + 19, 12, AMBER, true)
 
-	# Live panoramic rear-view mirror
+	# Live panoramic rear-view mirror + sculpted wing mirror housings on cockpit A-pillars
 	var mirror_box := Rect2(w * 0.5 - 182, 22, 364, 76)
 	panel(mirror_box.grow(5), INK, 12, Color("64748b"))
 	mirror_region(mirror_box, 0.20, 0.60)
 	if game.cam_mode == 1:
 		for k in [-1, 1]:
-			var wing := Rect2(22 if k < 0 else w - 186, h * 0.61 - 122, 164, 82)
-			panel(wing.grow(5), INK, 14, RIM)
+			var wing := Rect2(28 if k < 0 else w - 192, h * 0.61 - 122, 164, 82)
+			# Stalk connecting wing mirror to A-pillar edge
+			var stalk_x := wing.position.x - 18.0 if k < 0 else wing.end.x + 18.0
+			line(Vector2(wing.get_center().x + k * 78.0, wing.end.y - 12.0), Vector2(stalk_x, wing.end.y + 8.0), Color("161c24"), 12.0)
+			panel(wing.grow(6), Color("161c24"), 16, Color("475569"))
 			mirror_region(wing, 0.72 if k < 0 else 0.0, 0.28)
 
 	if game.show_fps:
@@ -937,10 +940,10 @@ func driving() -> void:
 	if game.cam_mode != 1:
 		speed_panel()
 
-	# First-run micro-hints (BOOST! stays clear of the right wing mirror in Cockpit cam!)
+	# First-run micro-hints (clear of NITRO button & right wing mirror!)
 	if sim.elapsed < 12.0 and game.countdown <= 0.0:
 		if not game.hints_done.get("gas", false):
-			label("HOLD GAS", pedal_a.get_center().x, pedal_a.position.y - 12, 13, accent, true, 0.5)
+			label("HOLD GAS", pedal_a.get_center().x, pedal_a.position.y - 4 if actions.has("nitro") else pedal_a.position.y - 14, 10 if actions.has("nitro") else 12, accent, true, 0.5)
 		elif not game.hints_done.get("steer", false):
 			label("DRAG WHEEL" if game.control_mode == 0 else "STEER", wheel.x, wheel.y - 126, 13, accent, true, 0.5)
 		elif not game.hints_done.get("nitro", false) and actions.has("nitro") and sim.speed > 18.0:
@@ -1235,21 +1238,21 @@ func dash() -> void:
 	# Subtle windshield diagonal specular sheen
 	line(Vector2(w * 0.14, 0), Vector2(w * 0.06, y), Color(1.0, 1.0, 1.0, 0.04), 28.0)
 
-	# Windshield rain droplets & animated dual wipers
+	# Windshield rain droplets & sleek wipers anchored cleanly at cowl (behind dash bezel!)
 	if game.rain_amt > 0.12:
 		var ra: float = float(game.rain_amt)
 		for i in _rain_drops.size():
 			var d: Vector3 = _rain_drops[i]
 			var dx := d.x * w
 			var dy := fmod(d.y * y + game.time_sec * (75.0 + d.z * 95.0 + absf(sim.speed) * 2.4), y)
-			line(Vector2(dx, dy), Vector2(dx - 3.0, dy + 18.0 + d.z * 16.0), Color(0.84, 0.92, 1.0, 0.30 * ra), 1.6)
-		var sweep := sin(game.time_sec * 4.6) * 0.65 - 0.55
-		for pivot_x in [w * 0.28, w * 0.66]:
-			var pv := Vector2(pivot_x, y - 8.0)
-			var ang := -PI * 0.5 + sweep * 0.95
-			var tip := pv + Vector2(cos(ang), sin(ang)) * (y * 0.68)
-			line(pv, tip, Color("0d1218"), 7.0)
-			line(pv, tip, Color("64748b"), 2.0)
+			line(Vector2(dx, dy), Vector2(dx - 2.5, dy + 14.0 + d.z * 12.0), Color(0.84, 0.92, 1.0, 0.24 * ra), 1.4)
+		var sweep := sin(game.time_sec * 4.4) * 0.52 + 0.36
+		for pivot_x in [w * 0.28, w * 0.62]:
+			var pv := Vector2(pivot_x, y - 4.0)
+			var ang := -PI * 0.5 + sweep * 0.85
+			var tip := pv + Vector2(cos(ang), sin(ang)) * (y * 0.50)
+			line(pv, tip, Color("0d1218"), 6.0)
+			line(pv, tip, Color("64748b"), 1.6)
 
 	for k in [-1, 1]:
 		var edge: float = mid + k * mid
@@ -1358,7 +1361,7 @@ func menu() -> void:
 		panel(Rect2(PAD, 24, 348, 88), GLASS, 16, RIM, true)
 		label("DOCTRATE", PAD + 22, 68, 42, WHITE, true)
 		label("DRIVING", PAD + 206, 68, 42, accent, true)
-		label("OFFLINE  •  VERSION 4.2", PAD + 24, 94, 14, MUTED, true)
+		label("OFFLINE  •  VERSION 4.3", PAD + 24, 94, 14, MUTED, true)
 
 		var dm: int = int(game.daily_mode())
 		var d_done: bool = game.is_daily_complete()

@@ -1,6 +1,7 @@
 extends Node3D
 
 # Pooled particles, slim velocity-reactive rain streaks, tire water spray, ambient motes & skidmarks.
+const SkidTex = preload("res://assets/skid_mark.png")
 const MAX_PARTICLES := 64
 const MAX_SKIDS := 60
 const MAX_RAIN := 64
@@ -38,17 +39,17 @@ func _ready() -> void:
 	quad_mesh = QuadMesh.new()
 	quad_mesh.size = Vector2.ONE
 	skid_mesh = PlaneMesh.new()
-	skid_mesh.size = Vector2(0.28, 1.35)
-	# Razor-thin slanted rain streaks (no chunky sticks!)
+	skid_mesh.size = Vector2(0.32, 1.55)
+	# Fine delicate slanted rain streaks (no thick pale sticks!)
 	rain_mesh = BoxMesh.new()
-	rain_mesh.size = Vector3(0.014, 1.45, 0.014)
+	rain_mesh.size = Vector3(0.0085, 1.25, 0.0085)
 	mote_mesh = QuadMesh.new()
 	mote_mesh.size = Vector2(0.22, 0.22)
 
 	rain_mat = StandardMaterial3D.new()
 	rain_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	rain_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rain_mat.albedo_color = Color(0.82, 0.90, 1.0, 0.34)
+	rain_mat.albedo_color = Color(0.82, 0.90, 1.0, 0.26)
 	rain_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 
 	for i in MAX_PARTICLES:
@@ -70,7 +71,8 @@ func _ready() -> void:
 		var sm := StandardMaterial3D.new()
 		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		sm.albedo_color = Color(0.05, 0.05, 0.07, 0.0)
+		sm.albedo_texture = SkidTex
+		sm.albedo_color = Color(0.04, 0.04, 0.06, 0.0)
 		sm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		var sinst := MeshInstance3D.new()
 		sinst.mesh = skid_mesh
