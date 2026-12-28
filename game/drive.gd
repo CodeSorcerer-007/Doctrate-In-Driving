@@ -217,7 +217,10 @@ func vspec(idx := -1) -> Dictionary:
 		return VEHICLES[3]
 	if mode == DUEL:
 		return VEHICLES[0]
-	return VEHICLES[clampi(id, 0, VEHICLES.size() - 1)]
+	var chosen: Dictionary = VEHICLES[clampi(id, 0, VEHICLES.size() - 1)]
+	if mode == SPEED and bool(chosen.truck):
+		return VEHICLES[0]
+	return chosen
 
 func goal_distance() -> float:
 	if mode == PARK:
@@ -675,14 +678,30 @@ func update_traffic(dt: float, spec: Dictionary) -> void:
 						target_v = minf(target_v, float(other.v))
 					blocked = true
 
+		# Brake gently if player is directly ahead in the same lane (no ghost ramming into rear!)
+		var p_gap: float = s - float(car.s)
+		if p_gap > 0.0 and p_gap < (half_p_len + float(car.len) * 0.5 + 12.0) and absf(float(car.x) - x) < 2.15:
+			if p_gap < half_p_len + float(car.len) * 0.5 + 4.5:
+				target_v = minf(target_v, maxf(0.0, speed - 1.5))
+				wants_brake = true
+			else:
+				target_v = minf(target_v, maxf(0.0, speed))
+				if float(car.v) > target_v + 1.0:
+					wants_brake = true
+			blocked = true
+
 		if blocked and mode not in [PARK, LANE] and float(car.signal_t) <= 0.0 and absf(float(car.s) - s) > 16.0:
 			var cur_lane: int = int(car.lane)
 			for nl in [cur_lane + 1, cur_lane - 1]:
 				if nl < 0 or nl > 2: continue
 				var clear := true
-				for other in traffic:
-					if absf(float(other.x) - LANES[nl]) < 1.9 and absf(float(other.s) - float(car.s)) < 18.0:
-						clear = false; break
+				# Never swerve blindly into the player!
+				if absf(LANES[nl] - x) < 2.25 and absf(float(car.s) - s) < 18.0:
+					clear = false
+				if clear:
+					for other in traffic:
+						if absf(float(other.x) - LANES[nl]) < 1.9 and absf(float(other.s) - float(car.s)) < 18.0:
+							clear = false; break
 				if clear:
 					car.lane = nl; car.target_x = LANES[nl]
 					car.signal_dir = 1 if nl > cur_lane else -1; car.signal_t = 1.6
@@ -698,11 +717,26 @@ func update_traffic(dt: float, spec: Dictionary) -> void:
 		car.braking = wants_brake
 		car.s = float(car.s) + dt * float(car.v)
 
-		if float(car.s) < s - 190.0:
-			car.s = float(car.s) + 680.0
-			car.passed = false
-		elif float(car.s) > s + 490.0:
-			car.s = float(car.s) - 680.0
+		if float(car.s) < s - 190.0 or float(car.s) > s + 490.0:
+			var wrapped_s: float = float(car.s) + (680.0 if float(car.s) < s - 190.0 else -680.0)
+			var w_lane: int = int(car.lane)
+			for _attempt in 10:
+				var overlap := false
+				for j in traffic.size():
+					if i == j: continue
+					var other_w: Dictionary = traffic[j]
+					if absf(float(other_w.x) - LANES[w_lane]) < 2.0 and absf(float(other_w.s) - wrapped_s) < 20.0:
+						overlap = true; break
+				if not overlap:
+					break
+				wrapped_s += 26.0
+				w_lane = (w_lane + 1) % 3
+			car.s = wrapped_s
+			car.lane = w_lane
+			car.x = LANES[w_lane]
+			car.target_x = LANES[w_lane]
+			car.signal_dir = 0
+			car.signal_t = 0.0
 			car.passed = false
 
 		var clear_x: float = half_p_wid + float(car.wid) * 0.48
@@ -717,6 +751,9 @@ func update_traffic(dt: float, spec: Dictionary) -> void:
 			elif ds < 0.0 and -ds < clear_s:
 				if speed < 0.0:
 					hit(0.7)
+				elif float(car.v) > speed + 2.0:
+					hit(0.6)
+				car.v = minf(float(car.v), maxf(0.0, speed))
 				car.s = s - clear_s
 		elif not bool(car.passed) and absf(ds) < clear_s * 0.8 and dx < clear_x + 0.96 and speed * 3.6 >= 60.0 and impact <= 0.0:
 			car.passed = true
@@ -742,10 +779,10 @@ func update_cross_traffic(dt: float, spec := {}) -> void:
 				ct.x = float(ct.x) + float(ct.dir) * float(ct.v) * 1.3 * dt
 			else:
 				ct.x = -22.0 * float(ct.dir)
-		# Real bounding-box collision detection for perpendicular cross traffic!
+		# Real bounding-box collision detection for perpendicular cross traffic (even when stopped!)
 		var dx := absf(float(ct.x) - x)
 		var ds := absf(float(ct.s) - s)
-		if dx < half_p_wid + 2.15 and ds < half_p_len + 0.96 and absf(speed) > 1.0:
+		if dx < half_p_wid + 2.15 and ds < half_p_len + 0.96:
 			hit(1.1)
 			s = float(ct.s) - (half_p_len + 1.05) if s <= float(ct.s) else float(ct.s) + (half_p_len + 1.05)
 

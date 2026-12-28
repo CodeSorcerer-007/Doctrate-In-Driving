@@ -450,6 +450,7 @@ func _sync_barricades(csim: CitySim) -> void:
 		if bn.visible:
 			var b: Dictionary = csim.barricades[i]
 			bn.position = Vector3(float(b.x), 0.0, float(b.z))
+			bn.rotation.y = PI * 0.5 if int(b.axis) == 1 else 0.0
 
 func update_city(csim: CitySim, wx_vis: float, wz_vis: float, yaw_vis: float, rain_amt: float, time_sec: float) -> void:
 	apply_biome(csim.biome)
@@ -497,7 +498,7 @@ func update_city(csim: CitySim, wx_vis: float, wz_vis: float, yaw_vis: float, ra
 
 	# Floating upright illuminated gantry chevron arrow facing approaching driver!
 	var nj := csim.next_junction()
-	if csim.mode != CitySim.M_PARK and csim.mode != CitySim.M_FREE_CITY and nj.has("pos"):
+	if csim.mode != CitySim.M_FREE_CITY and nj.has("pos"):
 		var np: Vector2 = nj.pos
 		turn_arrow.visible = true
 		turn_arrow.position = Vector3(np.x, 4.1 + sin(time_sec * 4.5) * 0.28, np.y)

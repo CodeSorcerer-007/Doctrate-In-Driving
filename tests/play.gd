@@ -50,6 +50,14 @@ func run() -> void:
 	# Title screen
 	check(hud.page == "title", "starts on title screen")
 	check(hud.actions.has("daily") and hud.actions.has("badges") and hud.actions.has("route11"), "title v2 buttons present")
+	check(game.daily_mode() not in [10, 11], "daily_mode picks a scored solo mission")
+	# Driving-only hotkeys must NOT fire on Title screen
+	var prev_cam: int = game.cam_mode
+	var key_c := InputEventKey.new(); key_c.keycode = KEY_C; key_c.pressed = true
+	root.push_input(key_c, true)
+	var key_l := InputEventKey.new(); key_l.keycode = KEY_L; key_l.pressed = true
+	root.push_input(key_l, true)
+	check(game.cam_mode == prev_cam and not game.sim.headlights, "driving hotkeys ignored on title screen")
 	await tap("badges")
 	check(hud.page == "badges", "badges modal opens")
 	await tap("back")
@@ -145,17 +153,50 @@ func run() -> void:
 	await tap("routes")
 	await process_frame
 	check(hud.page == "routes" and hud.actions.has("route9") and hud.actions.has("route11") and hud.actions.has("route12") and hud.actions.has("route13"), "14-mode missions grid opens")
+	# Verify stale highway run state is cleared when entering city mode
+	game.sim.draft_count = 3; game.sim.slipstream = 0.9; game.sim.traps_hit = 2
 	await tap("route1")
 	await process_frame
 	check(game.in_city and game.city_sim.mode == 1, "city turn loads 2D city grid")
+	check(game.sim.draft_count == 0 and game.sim.slipstream == 0.0 and game.sim.traps_hit == 0, "stale highway run state reset in city")
 	check(hud.actions.has("prnd_0") and hud.actions.has("prnd_1") and hud.actions.has("prnd_2") and hud.actions.has("prnd_3"), "PRND shifter buttons visible in city")
+	# Verify horn uses city_sim
+	game.sound_cue = ""
+	await tap("horn")
+	advance(1)
+	check(game.sound_cue == "HONK!", "city horn button emits HONK!")
 	await tap("prnd_2")
 	check(game.city_sim.gear_mode == 2, "tap N shifts city car to Neutral")
 	await tap("prnd_3")
 	check(game.city_sim.gear_mode == 3, "tap D shifts city car to Drive")
+	# Verify manual gear +/- buttons do not overlap PRND shifter in city mode
+	game.sim.manual_gear = true
+	await process_frame
+	await process_frame
+	check(hud.actions.has("gear_up") and hud.actions.has("gear_down") and not hud.actions["gear_down"].intersects(hud.actions["prnd_0"]), "manual gear buttons clear PRND shifter")
+	game.sim.manual_gear = false
+	# Verify garage repair while paused in city syncs back to city_sim
+	game.city_sim.body_hp = 50; game.sim.body_hp = 50; game.sim.sync_condition(); game.city_sim.sync_condition()
+	game.credits = 500
+	await tap("pause")
+	await tap("garage")
+	await tap("gtab3")
+	await tap("service_all")
+	check(game.sim.body_hp == 100 and game.city_sim.body_hp == 100, "city garage repair syncs to city_sim")
+	await tap("gtab0")
+	await tap("back")
 	await tap("routes")
 	await tap("route12")
 	check(game.in_city and game.city_sim.brake_failed, "broken brake mission loads")
+	# Verify Broken Brake (slot 12) awards solo mission badges
+	game.badges.clear()
+	game.city_sim.won = true; game.city_sim.collisions = 0; game.city_sim.stars = 3; game.city_sim.weather = 1
+	game.check_badges(true)
+	check(game.badges.has("first_win") and game.badges.has("clean_run") and game.badges.has("three_star") and game.badges.has("rain_pro"), "Broken Brake awards solo mission badges")
+	# Verify next_mode from slot 9 skips Free Drive (10) & Duel (11) to slot 12
+	game.active_slot = 9
+	hud.act("next_mode")
+	check(game.active_slot == 12, "next_mode skips Free Drive & Duel from slot 9 to 12")
 	await tap("routes")
 	await tap("route13")
 	check(game.in_city and game.city_sim.mode == 7, "drift king mission loads")

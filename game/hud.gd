@@ -239,7 +239,11 @@ func act(id: String) -> void:
 		"routes", "garage", "pause", "settings", "badges": open(id)
 		"again": game.begin(game.active_slot)
 		"next_mode":
-			var nxt: int = (int(game.active_slot) + 1) % MISSION_CATALOG.size()
+			var nxt: int = int(game.active_slot) + 1
+			while nxt in [10, 11]:
+				nxt += 1
+			if nxt >= MISSION_CATALOG.size():
+				nxt = 0
 			game.begin(nxt)
 		"handoff": game.begin(Drive.DUEL, true)
 		"camera":
@@ -263,7 +267,11 @@ func act(id: String) -> void:
 				game.city_sim.toggle_signal(1)
 			else:
 				sim.toggle_signal(1)
-		"horn": sim.honk()
+		"horn":
+			if game.in_city:
+				game.city_sim.honk()
+			else:
+				sim.honk()
 		"shift":
 			if game.in_city:
 				game.city_sim.cycle_prnd()
@@ -271,8 +279,16 @@ func act(id: String) -> void:
 				tell("STOP TO CHANGE GEAR")
 			else:
 				sim.shift()
-		"gear_up": sim.shift_up()
-		"gear_down": sim.shift_down()
+		"gear_up":
+			if game.in_city:
+				game.city_sim.shift_up()
+			else:
+				sim.shift_up()
+		"gear_down":
+			if game.in_city:
+				game.city_sim.shift_down()
+			else:
+				sim.shift_down()
 		"quality":
 			game.set_quality((game.quality + 1) % 3)
 			game.save_profile()
@@ -304,12 +320,16 @@ func act(id: String) -> void:
 			game.save_profile()
 		"manual_gear":
 			sim.manual_gear = not sim.manual_gear
+			game.sync_career_to_city()
 			game.save_profile()
 		"difficulty":
 			sim.difficulty = (sim.difficulty + 1) % 3
+			game.sync_career_to_city()
 			game.save_profile()
 		"weather":
 			sim.weather = (sim.weather + 1) % 2
+			game.sync_career_to_city()
+			game.rain_amt = 1.0 if sim.weather == 1 else 0.0
 			game.save_profile()
 		"show_fps":
 			game.show_fps = not game.show_fps
@@ -344,6 +364,7 @@ func act(id: String) -> void:
 				tell("TILT CENTERED")
 		"traffic_density":
 			sim.traffic_density = (sim.traffic_density + 1) % 3
+			game.sync_career_to_city()
 			game.save_profile()
 		"free_biome":
 			game.free_biome = (game.free_biome + 1) % Drive.BIOMES.size()
@@ -369,6 +390,7 @@ func act(id: String) -> void:
 			else:
 				game.credits -= cost
 				sim.body_hp = 100; sim.engine_hp = 100; sim.tire_hp = 100; sim.sync_condition()
+				game.sync_career_to_city()
 				game.apply_player_style()
 				game.save_profile()
 				tell("FULL SERVICE COMPLETE")
@@ -418,6 +440,7 @@ func act(id: String) -> void:
 				var cid := id.trim_prefix("car").to_int()
 				if game.owned.has(cid):
 					sim.vehicle_id = cid
+					game.sync_career_to_city()
 					game.rebuild_player_mesh()
 					game.save_profile()
 				else:
@@ -428,6 +451,7 @@ func act(id: String) -> void:
 						game.credits -= price
 						game.owned.append(cid)
 						sim.vehicle_id = cid
+						game.sync_career_to_city()
 						game.rebuild_player_mesh()
 						game.check_badges(false)
 						game.save_profile()
@@ -451,6 +475,7 @@ func _repair_part(part: String) -> void:
 		elif part == "engine": sim.engine_hp = 100
 		else: sim.tire_hp = 100
 		sim.sync_condition()
+		game.sync_career_to_city()
 		game.apply_player_style()
 		game.save_profile()
 		tell("REPAIRED!")
@@ -469,6 +494,7 @@ func _buy_upgrade(kind: String) -> void:
 	elif kind == "brake": sim.brake_lv += 1
 	elif kind == "grip": sim.grip_lv += 1
 	else: sim.eco_lv += 1
+	game.sync_career_to_city()
 	game.save_profile()
 	tell("UPGRADED TO LV %d!" % (lv + 1))
 
@@ -499,15 +525,30 @@ func _input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_ESCAPE, KEY_P: back()
 			KEY_R:
-				if page == "" or page == "result": act("again")
-			KEY_C: act("camera")
-			KEY_M: open("routes")
-			KEY_L: act("lights")
-			KEY_Q: act("sig_l")
-			KEY_E: act("sig_r")
-			KEY_B: act("horn")
+				if page in ["", "pause", "result", "duel_result"]: act("again")
+			KEY_M:
+				if page != "routes": open("routes")
+				else: back()
+			KEY_C:
+				if page == "": act("camera")
+			KEY_L:
+				if page == "": act("lights")
+			KEY_Q:
+				if page == "": act("sig_l")
+			KEY_E:
+				if page == "": act("sig_r")
+			KEY_B:
+				if page == "": act("horn")
 			KEY_G:
 				if page == "": act("shift")
+			KEY_1:
+				if page == "" and game.in_city: game.city_sim.set_gear(CitySim.GEAR_P)
+			KEY_2:
+				if page == "" and game.in_city: game.city_sim.set_gear(CitySim.GEAR_R)
+			KEY_3:
+				if page == "" and game.in_city: game.city_sim.set_gear(CitySim.GEAR_N)
+			KEY_4:
+				if page == "" and game.in_city: game.city_sim.set_gear(CitySim.GEAR_D)
 			KEY_BRACKETRIGHT:
 				if page == "" and sim.manual_gear: act("gear_up")
 			KEY_BRACKETLEFT:
@@ -567,7 +608,7 @@ func pointer(id: int, p: Vector2, down: bool) -> void:
 	if page != "":
 		return
 
-	if game.control_mode == 0 and wheel.distance_to(p) < 156.0 and not fingers.values().has("wheel"):
+	if game.control_mode == 0 and wheel.distance_to(p) < 128.0 and not fingers.values().has("wheel"):
 		fingers[id] = "wheel"
 		last_touch = p - wheel
 	elif game.control_mode == 1 and btn_left.has_point(p):
@@ -896,7 +937,10 @@ func driving() -> void:
 	panel(btn_hbrake, _ca(alert_c if hbrake else GLASS), 14, _ca(alert_c if hbrake else RIM), true)
 	label("HB", btn_hbrake.get_center().x, btn_hbrake.get_center().y + 7, 19, _ca(WHITE), true, 0.5)
 
-	if not bool(sim.vspec().truck) and sim.mode not in [Drive.PARK, Drive.ECO, Drive.TAXI]:
+	var show_nitro: bool = not bool(sim.vspec().truck) and (
+		(cs.mode not in [CitySim.M_PARK, CitySim.M_FUEL, CitySim.M_VIP]) if in_c else (sim.mode not in [Drive.PARK, Drive.ECO, Drive.TAXI])
+	)
+	if show_nitro:
 		actions["nitro"] = btn_nitro
 		panel(btn_nitro, _ca(accent if sim.nitro_active else GLASS), 14, _ca(accent if sim.nitro > 0.15 else RIM), true)
 		panel(Rect2(btn_nitro.position.x + 10, btn_nitro.end.y - 11, (btn_nitro.size.x - 20) * sim.nitro, 5), _ca(INK if sim.nitro_active else accent), 2)
@@ -928,8 +972,10 @@ func driving() -> void:
 			label("D" if j == 0 else "R", shift.get_center().x, h - 89 + j * 40, 24, _ca(INK if active else MUTED), true, 0.5)
 
 	if sim.manual_gear:
-		var gm_box := Rect2(shift_x, h - 222, 64, 42)
-		var gp_box := Rect2(shift_x, h - 174, 64, 42)
+		var gm_y := h - 294.0 if game.in_city else h - 222.0
+		var gp_y := h - 246.0 if game.in_city else h - 174.0
+		var gm_box := Rect2(shift_x, gm_y, 64, 42)
+		var gp_box := Rect2(shift_x, gp_y, 64, 42)
 		actions["gear_up"] = gm_box
 		actions["gear_down"] = gp_box
 		panel(gm_box, _ca(GLASS), 12, _ca(CYAN), true)
@@ -1211,6 +1257,15 @@ func pedal(rect: Rect2, held: bool, throttle: bool) -> void:
 			panel(Rect2(-33, -34 + i * 14, 66, 7), _ca(INK), 3)
 	draw_set_transform(Vector2.ZERO)
 
+func _gear_label() -> String:
+	if game.in_city:
+		var gm: int = int(game.city_sim.gear_mode)
+		if gm == CitySim.GEAR_P: return "P"
+		if gm == CitySim.GEAR_R: return "R"
+		if gm == CitySim.GEAR_N: return "N"
+		return "D%d" % game.city_sim.gear
+	return "R" if sim.reverse else "D%d" % sim.gear
+
 func speed_panel() -> void:
 	var x := w * 0.5
 	var y := h - 20.0
@@ -1218,12 +1273,14 @@ func speed_panel() -> void:
 	var alert_c := _cb(ALERT)
 	panel(Rect2(x - 134, y - 82, 268, 82), GLASS, 18, RIM, true)
 	var km := roundi(absf(sim.speed) * 3.6)
+	var gtxt := _gear_label()
 	label("%03d" % km, x + 22, y - 24, 56, WHITE, true, 1.0)
 	label("KM/H", x + 32, y - 40, 16, accent, true)
-	label("R" if sim.reverse else "D%d" % sim.gear, x + 32, y - 20, 16, CYAN if not sim.reverse else AMBER, true)
+	label(gtxt, x + 32, y - 20, 16, CYAN if gtxt.begins_with("D") else AMBER, true)
+	var rpm_v: float = game.city_sim.rpm() if game.in_city else sim.rpm()
 	for i in 18:
 		var tint := Color("3e4b59")
-		if i <= sim.rpm() * 17:
+		if i <= rpm_v * 17:
 			tint = accent if i < 14 else alert_c
 		draw_rect(Rect2(x - 110 + i * 12, y - 13, 9, 4), tint)
 
@@ -1283,7 +1340,8 @@ func dash() -> void:
 		draw_circle(center, 82, Color("171e27"), true, -1, true)
 		draw_circle(center, 80, Color("4b5563"), false, 2, true)
 		var max_spd := 180.0 if is_truck else 240.0
-		var value := clampf(absf(sim.speed) * 3.6 / max_spd, 0.0, 1.0) if k < 0 else sim.rpm()
+		var rpm_cur: float = game.city_sim.rpm() if game.in_city else sim.rpm()
+		var value := clampf(absf(sim.speed) * 3.6 / max_spd, 0.0, 1.0) if k < 0 else rpm_cur
 		for i in 37:
 			var v := Vector2.RIGHT.rotated(2.32 + i * 4.78 / 36.0)
 			var col := alert_c if i >= 30 and k > 0 else WHITE
@@ -1297,24 +1355,45 @@ func dash() -> void:
 		label("KM/H" if k < 0 else "RPM × 1K", center.x, center.y + 34, 11, MUTED, false, 0.5)
 
 	# Context-relevant middle telemetry (replaces static FUEL 100% outside ECO mode!)
-	var gear_txt := "R" if sim.reverse else "D%d" % sim.gear
+	var gear_txt := _gear_label()
 	label(gear_txt, mid, y + 40, 36, accent, true, 0.5)
 	label("%03d KM/H" % roundi(absf(sim.speed) * 3.6), mid, y + 72, 22, WHITE, true, 0.5)
 	var mid_stat := "NITRO %d%%" % int(sim.nitro * 100)
 	var mid_col := CYAN if sim.nitro > 0.25 else MUTED
-	match sim.mode:
-		Drive.ECO:
-			mid_stat = "FUEL  %d%%" % int(sim.fuel * 100)
-			mid_col = accent if sim.fuel > 0.25 else alert_c
-		Drive.TAXI:
-			mid_stat = "COMF  %d%%" % int(sim.comfort)
-			mid_col = CYAN if sim.comfort > 50 else alert_c
-		Drive.TRUCK:
-			mid_stat = "CARGO %d%%" % int(sim.cargo_hp)
-			mid_col = AMBER if sim.cargo_hp > 45 else alert_c
-		Drive.PURSUIT:
-			mid_stat = "GAP  %d M" % int(sim.police_gap)
-			mid_col = accent if sim.police_gap > 20 else alert_c
+	if game.in_city:
+		match game.city_sim.mode:
+			CitySim.M_FUEL:
+				mid_stat = "FUEL  %d%%" % int(game.city_sim.fuel * 100)
+				mid_col = accent if game.city_sim.fuel > 0.25 else alert_c
+			CitySim.M_VIP:
+				mid_stat = "COMF  %d%%" % int(game.city_sim.comfort)
+				mid_col = CYAN if game.city_sim.comfort > 50 else alert_c
+			CitySim.M_HEAVY:
+				mid_stat = "CARGO %d%%" % int(game.city_sim.cargo_hp)
+				mid_col = AMBER if game.city_sim.cargo_hp > 45 else alert_c
+			CitySim.M_PURSUIT:
+				mid_stat = "GAP  %d M" % int(game.city_sim.police_gap)
+				mid_col = accent if game.city_sim.police_gap > 20 else alert_c
+			CitySim.M_DRIFT:
+				mid_stat = "DRIFT %dM" % roundi(game.city_sim.drift_total)
+				mid_col = CYAN
+			CitySim.M_PARK:
+				mid_stat = "SHIFT P" if game.city_sim.park_aligned else "PARK BAY"
+				mid_col = accent if game.city_sim.park_aligned else CYAN
+	else:
+		match sim.mode:
+			Drive.ECO:
+				mid_stat = "FUEL  %d%%" % int(sim.fuel * 100)
+				mid_col = accent if sim.fuel > 0.25 else alert_c
+			Drive.TAXI:
+				mid_stat = "COMF  %d%%" % int(sim.comfort)
+				mid_col = CYAN if sim.comfort > 50 else alert_c
+			Drive.TRUCK:
+				mid_stat = "CARGO %d%%" % int(sim.cargo_hp)
+				mid_col = AMBER if sim.cargo_hp > 45 else alert_c
+			Drive.PURSUIT:
+				mid_stat = "GAP  %d M" % int(sim.police_gap)
+				mid_col = accent if sim.police_gap > 20 else alert_c
 	label(mid_stat, mid, y + 102, 13, mid_col, true, 0.5)
 	label("COND  %d%%" % sim.condition, mid, y + 122, 13, CYAN if sim.condition > 55 else alert_c, true, 0.5)
 
@@ -1361,7 +1440,7 @@ func menu() -> void:
 		panel(Rect2(PAD, 24, 348, 88), GLASS, 16, RIM, true)
 		label("DOCTRATE", PAD + 22, 68, 42, WHITE, true)
 		label("DRIVING", PAD + 206, 68, 42, accent, true)
-		label("OFFLINE  •  VERSION 4.3", PAD + 24, 94, 14, MUTED, true)
+		label("OFFLINE  •  VERSION 4.3.1", PAD + 24, 94, 14, MUTED, true)
 
 		var dm: int = int(game.daily_mode())
 		var d_done: bool = game.is_daily_complete()
@@ -1522,15 +1601,16 @@ func menu() -> void:
 			var cy := y - mh * 0.5 + 88 + int(i / float(cols)) * (card_h + 14)
 			var box := Rect2(cx, cy, card_w, card_h)
 			var selected: bool = int(game.active_slot) == i
-			var is_city_card: bool = bool(row[3])
+			var is_city_card: bool = bool(row[3]) and not (i == 10 and game.free_biome == Drive.BIOME_COAST)
 			actions["route" + str(i)] = box
 			panel(box, Color("20343a") if selected else PANEL, 14, accent if selected else (CYAN if is_city_card else RIM), true)
 			label("%02d" % (i + 1), box.position.x + 10, box.position.y + 25, 14, CYAN if is_city_card else accent, true)
-			label(str(row[2]), box.end.x - 10, box.position.y + 24, 9, CYAN if is_city_card else AMBER, true, 1.0)
+			var env_tag: String = ("COAST HWY" if game.free_biome == Drive.BIOME_COAST else Drive.BIOMES[game.free_biome].name.to_upper().split(" ")[0] + " GRID") if i == 10 else str(row[2])
+			label(env_tag, box.end.x - 10, box.position.y + 24, 9, CYAN if is_city_card else AMBER, true, 1.0)
 			label(str(row[0]).to_upper(), box.position.x + 10, box.position.y + 60, 16, WHITE, true)
 			label(str(row[1]), box.position.x + 10, box.position.y + 84, 10, MUTED)
 			if i == 10:
-				label("OPEN 2D", box.position.x + 10, box.end.y - 20, 11, accent, true)
+				label("OPEN 2D" if is_city_card else "OPEN COAST", box.position.x + 10, box.end.y - 20, 11, accent, true)
 			elif i == 11:
 				label("PASS & PLAY", box.position.x + 10, box.end.y - 20, 11, CYAN, true)
 			else:
@@ -1648,8 +1728,9 @@ func menu() -> void:
 
 	elif page in ["handoff", "duel_result"]:
 		var swap := page == "handoff"
-		var p1_win: bool = game.first_time < sim.elapsed or (absf(game.first_time - sim.elapsed) < 0.05 and game.first_collisions < sim.collisions)
-		var tie: bool = absf(game.first_time - sim.elapsed) < 0.05 and game.first_collisions == sim.collisions
+		var diff: float = game.first_time - sim.elapsed
+		var tie: bool = absf(diff) < 0.05 and game.first_collisions == sim.collisions
+		var p1_win: bool = (diff <= -0.05) or (absf(diff) < 0.05 and game.first_collisions < sim.collisions)
 		var title := "DEAD HEAT" if tie else ("DRIVER 1 WINS" if p1_win else "DRIVER 2 WINS")
 		panel(Rect2(x - 320, y - 216, 640, 432), GLASS, 24, RIM, true)
 		label("800 M  •  PASS & PLAY" + ("  •  RACE P1 GHOST!" if swap else ""), x, y - 156, 17, CYAN, true, 0.5)

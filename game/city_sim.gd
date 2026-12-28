@@ -42,6 +42,7 @@ var park_stage := 0
 var difficulty := 1
 var weather := 0
 var traffic_density := 1
+var manual_gear := false
 var upgrade := 0
 var brake_lv := 0
 var grip_lv := 0
@@ -89,8 +90,12 @@ var perfect_turns := 0
 var missed_turns := 0
 var red_violations := 0
 var lane_score_dist := 0.0
-var lane_target_dist := 260.0
+var lane_target_dist := 220.0
+var off_lane_timer := 0.0
+var off_lane_hits := 0
+var lane_warn_timer := 0.0
 var wrong_way := false
+var wrong_way_warn_timer := 0.0
 var last_junction_key := ""
 var turn_entered_sig := 0
 var turn_entered_cell := Vector2i(999, 999)
@@ -98,16 +103,18 @@ var turn_entered_ok := false
 var turn_in_progress := false
 var turn_start_dir := 0
 var turn_cmd_dir := 0
+var turn_entry_vec := Vector2.ZERO
 var brake_failed := false
 var brake_warn_timer := 0.0
 
 # Parking lot bay state (in world XZ)
-var park_pos := Vector2(18.0, -32.0)
+var park_pos := Vector2(5.1, 20.0)
 var park_yaw := 0.0
 var park_requires_rev := false
 var park_reversed := false
 var park_aligned := false
 var park_hold := 0.0
+var next_park_beep := 0.0
 
 # Run stats & scoring
 var elapsed := 0.0
@@ -155,16 +162,58 @@ func sync_condition() -> void:
 func rpm() -> float:
 	if gear_mode == GEAR_P:
 		return 0.12
-	var spd := absf(speed)
-	if spd < 0.5:
-		return 0.14
-	var kmh := spd * 3.6
-	var gmax := maxf(18.0, float(gear) * 32.0)
-	return clampf(0.24 + (kmh - float(gear - 1) * 28.0) / gmax * 0.72, 0.22, 0.98)
+	if gear_mode == GEAR_R:
+		return clampf(absf(speed) / 9.5, 0.14, 1.0)
+	var sp := absf(speed)
+	var g_tops := [9.0, 16.5, 24.5, 33.0, 42.5, 64.0]
+	if manual_gear:
+		var idx := clampi(gear - 1, 0, 5)
+		var prev: float = 0.0 if idx == 0 else float(g_tops[idx - 1])
+		return clampf(0.18 + (sp - prev * 0.6) / maxf(4.0, g_tops[idx] - prev * 0.5) * 0.80, 0.14, 1.0)
+	var prev_v := 0.0
+	gear = 1
+	for i in g_tops.size():
+		if sp <= g_tops[i] or i == g_tops.size() - 1:
+			gear = i + 1
+			var frac := clampf((sp - prev_v) / maxf(1.0, g_tops[i] - prev_v), 0.0, 1.0)
+			return clampf(0.16 + (0.24 if i > 0 else 0.0) + frac * (0.80 if i == 0 else 0.59), 0.14, 1.0)
+		prev_v = g_tops[i]
+	return 0.5
 
 func toggle_signal(dir: int) -> void:
 	signal_dir = 0 if signal_dir == dir else dir
 	events.append({"type": "signal", "dir": signal_dir})
+
+func honk() -> void:
+	events.append({"type": "horn"})
+	for car in traffic:
+		var d: int = int(car.dir)
+		var rel := Vector2(float(car.x) - wx, float(car.z) - wz)
+		var fwd := Vector2(sin(yaw), -cos(yaw))
+		var ahead := rel.dot(fwd)
+		var lat := absf(rel.x * fwd.y - rel.y * fwd.x)
+		if ahead > 4.0 and ahead < 30.0 and lat < 2.2 and d == cur_dir:
+			car.v = minf(float(car.v_base) + 3.0, float(car.v) + 2.6)
+
+func shift_up() -> void:
+	if gear_mode == GEAR_R:
+		set_gear(GEAR_N)
+	elif gear_mode == GEAR_N:
+		set_gear(GEAR_D)
+	elif gear_mode == GEAR_P:
+		set_gear(GEAR_D)
+	elif gear < 6:
+		gear += 1
+		events.append({"type": "shift", "gear": gear})
+
+func shift_down() -> void:
+	if gear_mode == GEAR_D and gear > 1:
+		gear -= 1
+		events.append({"type": "shift", "gear": gear})
+	elif gear_mode == GEAR_D and absf(speed) < 3.5:
+		set_gear(GEAR_N)
+	elif gear_mode == GEAR_N and absf(speed) < 3.5:
+		set_gear(GEAR_R)
 
 func set_gear(mode_id: int) -> void:
 	var m := clampi(mode_id, GEAR_P, GEAR_D)
@@ -237,13 +286,20 @@ func start(new_mode: int, biome_override := -1, new_park_stage := 0) -> void:
 	impact = 0.0
 	hitstop_req = 0.0
 	wrong_way = false
+	wrong_way_warn_timer = 0.0
+	off_lane_timer = 0.0
+	off_lane_hits = 0
+	lane_warn_timer = 0.0
 	cur_cell = Vector2i(0, 0)
 	cur_dir = 0
 	prev_dir_idx = 0
 	turn_in_progress = false
 	turn_entered_sig = 0
+	turn_entered_cell = Vector2i(999, 999)
 	turn_entered_ok = false
+	turn_entry_vec = Vector2.ZERO
 	last_junction_key = ""
+	next_park_beep = 0.0
 
 	elapsed = 0.0
 	travel_dist = 0.0
@@ -324,14 +380,14 @@ func _setup_parking_bay() -> void:
 	park_hold = 0.0
 	if mode != M_PARK:
 		return
-	# Crisp off-lane curb/lot bays right near intersection (0, 0) -> reachable in seconds!
+	# Crisp off-lane curb bays clear of crosswalk (z=7.6..10.4) & stop bar (z=11.4)!
 	match park_stage:
 		0: # Pull-In Bay ahead on the right shoulder before junction
-			park_pos = Vector2(5.1, 12.0)
+			park_pos = Vector2(5.1, 20.0)
 			park_yaw = 0.0
 			park_requires_rev = false
 		1: # Reverse Bay — drive past, shift R, back straight into bay!
-			park_pos = Vector2(5.1, 14.0)
+			park_pos = Vector2(5.1, 22.0)
 			park_yaw = 0.0
 			park_requires_rev = true
 		2: # Parallel Curb Bay on the east arm (turn right at first junction!)
@@ -339,21 +395,50 @@ func _setup_parking_bay() -> void:
 			park_yaw = PI * 0.5
 			park_requires_rev = false
 
+func _traffic_dims(kind: String) -> Vector2:
+	match kind:
+		"bus": return Vector2(2.30, 6.8)
+		"van": return Vector2(2.06, 5.2)
+		"suv": return Vector2(2.06, 4.7)
+		"hatch": return Vector2(1.80, 3.9)
+		_: return Vector2(1.88, 4.4)
+
 func _spawn_city_traffic() -> void:
 	traffic.clear()
 	var count: int = [9, 14, 18][clampi(traffic_density, 0, 2)]
 	var kinds := ["sedan", "coupe", "suv", "hatch", "taxi", "van"]
+	var ppos := Vector2(wx, wz)
 	for i in count:
-		var gx := rng.randi_range(-2, 2)
-		var gz := rng.randi_range(-2, 1)
+		var lane := LANE_INNER if (i % 2 == 0) else LANE_OUTER
+		var kind: String = kinds[i % kinds.size()]
 		var d := rng.randi() % 4
-		var t_pos := _road_pos_for(gx, gz, d, rng.randf_range(16.0, 56.0), LANE_INNER if (i % 2 == 0) else LANE_OUTER)
-		if t_pos.distance_to(Vector2(wx, wz)) < 22.0:
-			t_pos.y -= 30.0
+		var t_pos := Vector2.ZERO
+		var placed := false
+		for _try in 16:
+			var gx := rng.randi_range(-2, 2)
+			var gz := rng.randi_range(-2, 1)
+			d = rng.randi() % 4
+			var along := rng.randf_range(18.0, 54.0)
+			t_pos = _road_pos_for(gx, gz, d, along, lane)
+			if t_pos.distance_to(ppos) < 24.0:
+				continue
+			if mode == M_PARK and t_pos.distance_to(park_pos) < 16.0:
+				continue
+			var overlap := false
+			for other in traffic:
+				if t_pos.distance_to(Vector2(float(other.x), float(other.z))) < 14.0:
+					overlap = true
+					break
+			if not overlap:
+				placed = true
+				break
+		if not placed:
+			t_pos = _road_pos_for(1 + (i % 2), -1 - int(i / 4), d, 24.0 + float(i % 3) * 12.0, lane)
 		var v_b := rng.randf_range(8.0, 14.0)
+		var dims := _traffic_dims(kind)
 		traffic.append({
-			"x": t_pos.x, "z": t_pos.y, "dir": d, "lane": LANE_INNER if (i % 2 == 0) else LANE_OUTER,
-			"v": v_b, "v_base": v_b, "kind": kinds[i % kinds.size()],
+			"x": t_pos.x, "z": t_pos.y, "dir": d, "lane": lane,
+			"v": v_b, "v_base": v_b, "kind": kind, "wid": dims.x, "len": dims.y,
 			"color_idx": i, "braking": false, "passed": false,
 		})
 
@@ -361,12 +446,21 @@ func _spawn_barricades() -> void:
 	barricades.clear()
 	if mode == M_PARK:
 		return
+	var approach_dir := 0
+	var ppos := Vector2(wx, wz)
 	for i in route_nodes.size():
+		var n: Vector2i = route_nodes[i]
 		if i % 2 == 1 or mode == M_BROKEN_BRAKE:
-			var n: Vector2i = route_nodes[i]
-			var bx := float(n.x) * GRID + (LANE_OUTER if (i % 2 == 0) else -LANE_OUTER)
-			var bz := float(n.y) * GRID + 24.0
-			barricades.append({"x": bx, "z": bz, "axis": 0})
+			# Place perpendicular across the ACTUAL approach arm leading into route_nodes[i]!
+			var fwd: Vector2 = DIRS[approach_dir]
+			var right := Vector2(-fwd.y, fwd.x)
+			var lane_off := LANE_OUTER if (i % 2 == 0) else LANE_INNER
+			var bpos := Vector2(float(n.x) * GRID, float(n.y) * GRID) - fwd * 26.0 + right * lane_off
+			if bpos.distance_to(ppos) >= 22.0:
+				var axis := 1 if (approach_dir == 1 or approach_dir == 3) else 0
+				barricades.append({"x": bpos.x, "z": bpos.y, "axis": axis})
+		if i < route_turns.size():
+			approach_dir = posmod(approach_dir + int(route_turns[i]), 4)
 
 func _pick_submission() -> void:
 	sub_done = false
@@ -388,6 +482,16 @@ func _road_pos_for(gx: int, gz: int, d: int, along: float, lane_off: float) -> V
 
 func next_junction() -> Dictionary:
 	if mode == M_PARK:
+		if park_stage == 2 and wx < 6.0 and wz > 6.0:
+			var cpos_p := Vector2.ZERO
+			return {
+				"cell": Vector2i(0, 0),
+				"pos": cpos_p,
+				"dist": maxf(0.0, wz),
+				"turn": 1,
+				"state": light_state_for_axis(Vector2i.ZERO, false),
+				"label": "↱ RIGHT TO BAY",
+			}
 		var dist_p := Vector2(wx, wz).distance_to(park_pos)
 		return {"cell": Vector2i(0, 0), "dist": dist_p, "turn": 0, "state": 0, "label": "PARK BAY"}
 	if route_nodes.is_empty() or route_idx >= route_nodes.size():
@@ -425,31 +529,36 @@ func step(dt: float, steer_in: float, gas_in: bool, brake_in: bool, hbrake_in: b
 	var grip := float(spec.grip) * (1.0 + float(grip_lv) * 0.08) * cond_grp * (0.74 if weather == 1 else 1.0)
 	var eco_mult := float(spec.eco) * (1.0 + float(eco_lv) * 0.10)
 
-	if gas_in or brake_in or absf(steer_in) > 0.1:
+	if gas_in or brake_in or absf(steer_in) > 0.1 or (brake_failed and started):
 		started = true
 	if started:
 		elapsed += dt
 	combo_timer = maxf(0.0, combo_timer - dt)
 	if combo_timer <= 0.0:
 		combo = 0
-	impact = maxf(0.0, impact - dt * 2.2)
+	impact = maxf(0.0, impact - dt)
 	shake = maxf(0.0, shake - dt * 3.8)
 	brake_warn_timer = maxf(0.0, brake_warn_timer - dt)
+	lane_warn_timer = maxf(0.0, lane_warn_timer - dt)
+	wrong_way_warn_timer = maxf(0.0, wrong_way_warn_timer - dt)
 
 	# Smooth steering wheel angle with generous low-speed lock for effortless 90° turns!
 	var steer_target := clampf(steer_in, -1.0, 1.0)
 	steering = lerpf(steering, steer_target, 1.0 - exp(-dt * 11.0))
 
-	# Nitro boost
-	nitro_active = nitro_in and nitro > 0.04 and gear_mode == GEAR_D and speed > 4.0 and mode != M_FUEL
+	# Nitro boost (keep parity with HUD button visibility)
+	nitro_active = nitro_in and gas_in and nitro > 0.04 and gear_mode == GEAR_D and speed > 4.0 and not bool(spec.truck) and mode not in [M_FUEL, M_PARK, M_VIP]
 	if nitro_active:
-		nitro = maxf(0.0, nitro - dt * 0.34)
+		nitro = maxf(0.0, nitro - dt * (0.34 - eco_lv * 0.04))
 		vmax += 11.0
 		accel *= 1.48
 	else:
-		nitro = minf(1.0, nitro + dt * 0.08)
+		nitro = minf(1.0, nitro + dt * 0.08 * (1.0 + eco_lv * 0.1))
 
-	# Broken Brake mission: foot brake does NOT stop the car (use Neutral coasting + steering!)
+	if manual_gear and gear_mode == GEAR_D:
+		vmax = minf(vmax, [9.5, 17.5, 25.5, 34.5, 43.5, 64.0][clampi(gear - 1, 0, 5)])
+
+	# Broken Brake mission: foot brake fails & D-gear has runaway cruise; shift N to cut drive & coast!
 	var eff_brake := brake_in
 	if brake_failed and brake_in:
 		eff_brake = false
@@ -459,6 +568,7 @@ func step(dt: float, steer_in: float, gas_in: bool, brake_in: bool, hbrake_in: b
 	braking = eff_brake or hbrake_in
 	handbraking = hbrake_in
 
+	var prev_gear := gear
 	# Longitudinal force by PRND gear mode
 	match gear_mode:
 		GEAR_P:
@@ -469,6 +579,8 @@ func step(dt: float, steer_in: float, gas_in: bool, brake_in: bool, hbrake_in: b
 			speed = move_toward(speed, 0.0, drag)
 			if eff_brake:
 				speed = move_toward(speed, 0.0, brake_pwr * dt)
+			elif hbrake_in:
+				speed = move_toward(speed, 0.0, brake_pwr * (0.22 if brake_failed else 0.52) * dt)
 		GEAR_R:
 			if gas_in:
 				speed = move_toward(speed, -8.5, accel * 0.65 * dt)
@@ -476,6 +588,8 @@ func step(dt: float, steer_in: float, gas_in: bool, brake_in: bool, hbrake_in: b
 					park_reversed = true
 			elif eff_brake:
 				speed = move_toward(speed, 0.0, brake_pwr * dt)
+			elif hbrake_in:
+				speed = move_toward(speed, 0.0, brake_pwr * 0.52 * dt)
 			else:
 				speed = move_toward(speed, 0.0, 3.6 * dt)
 		GEAR_D:
@@ -487,12 +601,23 @@ func step(dt: float, steer_in: float, gas_in: bool, brake_in: bool, hbrake_in: b
 			elif eff_brake:
 				speed = move_toward(speed, 0.0, brake_pwr * dt)
 			elif hbrake_in:
-				speed = move_toward(speed, 0.0, brake_pwr * 0.52 * dt)
+				speed = move_toward(speed, 0.0, brake_pwr * (0.22 if brake_failed else 0.52) * dt)
+			elif brake_failed and started and speed > 1.0:
+				# Stuck-throttle runaway cruise in D — shift N to cut drive!
+				var runaway_v := maxf(13.5, vmax * 0.44)
+				if speed < runaway_v:
+					speed = move_toward(speed, runaway_v, accel * 0.28 * dt)
+				else:
+					speed = move_toward(speed, runaway_v, 0.45 * dt)
 			else:
-				var coast_drag := (0.65 + 0.004 * speed * speed) if brake_failed else (2.6 + 0.012 * speed * speed)
+				if mode == M_FUEL and started and fuel > 0.0:
+					fuel = maxf(0.0, fuel - (0.0018 / eco_mult) * dt)
+				var coast_drag := 2.6 + 0.012 * speed * speed
 				speed = move_toward(speed, 0.0, coast_drag * dt)
 
-	gear = clampi(int(absf(speed) / 6.2) + 1, 1, 6)
+	rpm()
+	if not manual_gear and gear_mode == GEAR_D and gear != prev_gear and gas_in and absf(speed) > 6.0:
+		events.append({"type": "shift_auto", "gear": gear})
 
 	# True 2D bicycle turning radius (~4.8m tight city turns, stable at high speed!)
 	var spd_abs := absf(speed)
@@ -543,38 +668,46 @@ func step(dt: float, steer_in: float, gas_in: bool, brake_in: bool, hbrake_in: b
 	var accel_feel := 0.035 if (gas_in and gear_mode == GEAR_D) else (-0.048 if braking else 0.0)
 	body_pitch = lerpf(body_pitch, accel_feel, 1.0 - exp(-dt * 9.0))
 
-	# VIP comfort & Cargo stability
+	# VIP comfort & Cargo stability (fail if depleted!)
 	if mode == M_VIP:
 		comfort = clampf(comfort - maxf(0.0, absf(turn_rate) - 0.85) * 9.0 * dt - (8.0 * dt if braking and spd_abs > 8.0 else 0.0), 0.0, 100.0)
+		if comfort <= 0.0:
+			_finish(false, "Passenger left")
+			return
 	if mode == M_HEAVY:
 		cargo_hp = clampf(cargo_hp - maxf(0.0, absf(turn_rate) - 0.72) * 11.0 * dt, 0.0, 100.0)
+		if cargo_hp <= 0.0:
+			_finish(false, "Cargo damaged")
+			return
 
 	# Road curb containment (smoothly keeps player inside road corridors & intersections!)
 	_resolve_curbs(dt, spec)
 	# Update heading quadrant & junction turn tracking
 	_update_junctions(dt)
+	if not result.is_empty():
+		return
 	# Update city traffic & barricades
 	_update_traffic(dt)
 	_update_barricades()
-	# Pursuit AI (waits until player starts driving; fair thrilling chase across junctions!)
+	if not result.is_empty():
+		return
+	# Pursuit AI following the 72m street grid (never cuts diagonally through corner buildings!)
 	if mode == M_PURSUIT and started:
-		var p_dist := Vector2(wx, wz).distance_to(police_pos)
-		var p_spd := clampf(11.0 + float(difficulty) * 2.2 + (p_dist - 22.0) * 0.22, 10.5, 22.5)
-		var to_p := Vector2(wx, wz) - police_pos
-		if to_p.length() > 0.5:
-			var tgt_yaw := atan2(to_p.x, -to_p.y)
-			police_yaw = lerp_angle(police_yaw, tgt_yaw, 1.0 - exp(-dt * 4.5))
-			police_pos += to_p.normalized() * p_spd * dt
-		police_gap = Vector2(wx, wz).distance_to(police_pos)
+		_update_pursuit(dt)
 		if police_gap < 3.6 and elapsed > 3.5:
 			_finish(false, "Caught by patrol")
+			return
 
-	# Parking bay detection (shift to P or hold cleanly inside for 1.0s!)
+	# Parking bay detection (shift to P or hold cleanly inside for 1.1s!)
 	if mode == M_PARK:
 		var dp := Vector2(wx, wz).distance_to(park_pos)
 		var d_ang := absf(wrapf(yaw - park_yaw, -PI, PI))
 		var rev_ok := (not park_requires_rev) or park_reversed
 		park_aligned = dp < 1.95 and d_ang < 0.34 and rev_ok
+		if dp < 18.0 and elapsed >= next_park_beep and spd_abs > 0.12:
+			var urgency := clampf(1.0 - dp / 18.0, 0.0, 1.0)
+			next_park_beep = elapsed + lerpf(0.62, 0.16, urgency)
+			events.append({"type": "park_beep", "urgency": urgency, "aligned": park_aligned})
 		if park_aligned and spd_abs < 0.9:
 			park_hold += dt
 			if gear_mode == GEAR_P or park_hold >= 1.1:
@@ -585,12 +718,74 @@ func step(dt: float, steer_in: float, gas_in: bool, brake_in: bool, hbrake_in: b
 	# Fuel-empty loss
 	if mode == M_FUEL and fuel <= 0.001 and spd_abs < 0.3:
 		_finish(false, "Out of fuel")
-	# Drift mission win
+	# Drift mission win (bank remaining chain first!)
 	if mode == M_DRIFT and drift_total >= drift_target:
+		if drift_chain > 2.0:
+			bonus_credits += int(drift_chain * 0.6)
+			drift_chain = 0.0
 		_finish(true, "Drift master!")
 	# Route complete win
 	if mode != M_PARK and mode != M_FREE_CITY and mode != M_DRIFT and completed_turns >= target_turns:
-		_finish(true, "Route complete")
+		_finish(true, "Route complete" if mode != M_VIP else "VIP arrived")
+
+func _update_pursuit(dt: float) -> void:
+	var p_pos := police_pos
+	var target := Vector2(wx, wz)
+	var p_dist := p_pos.distance_to(target)
+	var p_spd := clampf(11.0 + float(difficulty) * 2.2 + (p_dist - 22.0) * 0.22, 10.5, 22.0)
+
+	# Snap patrol onto street centerline corridors so it always turns at intersections!
+	var pgx := roundf(p_pos.x / GRID) * GRID
+	var pgz := roundf(p_pos.y / GRID) * GRID
+	var on_ns := absf(p_pos.x - pgx) <= ROAD_HALF
+	var on_ew := absf(p_pos.y - pgz) <= ROAD_HALF
+	var tgx := roundf(target.x / GRID) * GRID
+	var tgz := roundf(target.y / GRID) * GRID
+	var wp := target
+
+	if on_ns and on_ew:
+		# Inside an intersection: choose the axis leading closer to the player!
+		if absf(target.x - p_pos.x) > absf(target.y - p_pos.y) + 2.0:
+			wp = Vector2(target.x, pgz)
+		else:
+			wp = Vector2(pgx, target.y)
+	elif on_ns:
+		if absf(target.x - pgx) <= ROAD_HALF:
+			wp = Vector2(pgx + LANE_INNER * (1.0 if target.y <= p_pos.y else -1.0), target.y)
+		else:
+			# Head to nearest intersection along this N-S avenue toward player's Z road
+			var dest_z := tgz if absf(tgz - p_pos.y) > 4.0 else pgz
+			wp = Vector2(pgx, dest_z)
+	elif on_ew:
+		if absf(target.y - pgz) <= ROAD_HALF:
+			wp = Vector2(target.x, pgz + LANE_INNER * (1.0 if target.x >= p_pos.x else -1.0))
+		else:
+			var dest_x := tgx if absf(tgx - p_pos.x) > 4.0 else pgx
+			wp = Vector2(dest_x, pgz)
+	else:
+		# Fallback: smoothly slide onto closest avenue centerline
+		if absf(p_pos.x - pgx) < absf(p_pos.y - pgz):
+			wp = Vector2(pgx, p_pos.y)
+		else:
+			wp = Vector2(p_pos.x, pgz)
+
+	var to_wp := wp - p_pos
+	if to_wp.length() > 0.35:
+		var move_dir := to_wp.normalized()
+		var tgt_yaw := atan2(move_dir.x, -move_dir.y)
+		police_yaw = lerp_angle(police_yaw, tgt_yaw, 1.0 - exp(-dt * 6.0))
+		police_pos += move_dir * p_spd * dt
+	# Keep patrol outside corner building blocks too
+	var near_gx := roundf(police_pos.x / GRID) * GRID
+	var near_gz := roundf(police_pos.y / GRID) * GRID
+	var dx := police_pos.x - near_gx
+	var dz := police_pos.y - near_gz
+	if absf(dx) > ROAD_HALF - 1.2 and absf(dz) > ROAD_HALF - 1.2:
+		if absf(dx) < absf(dz):
+			police_pos.x = near_gx + signf(dx) * (ROAD_HALF - 1.2)
+		else:
+			police_pos.y = near_gz + signf(dz) * (ROAD_HALF - 1.2)
+	police_gap = Vector2(wx, wz).distance_to(police_pos)
 
 func _resolve_curbs(dt: float, spec: Dictionary) -> void:
 	# Find distance to nearest horizontal (Z = k*GRID) and vertical (X = k*GRID) road centerline
@@ -604,14 +799,18 @@ func _resolve_curbs(dt: float, spec: Dictionary) -> void:
 	if absf(dx) > limit and absf(dz) > limit:
 		# Inside a corner building block! Gently clamp back to the closer road edge
 		on_curb = true
+		var fwd := Vector2(sin(yaw), -cos(yaw)) * signf(speed if absf(speed) > 0.05 else 1.0)
+		var damp := pow(0.88, dt * 60.0)
 		if absf(dx) < absf(dz):
-			wx = near_gx + signf(dx) * limit
-			if absf(speed) > 4.0:
-				speed *= 0.88
+			var nx := signf(dx)
+			wx = near_gx + nx * limit
+			if absf(speed) > 4.0 and fwd.x * nx > 0.05:
+				speed *= damp
 		else:
-			wz = near_gz + signf(dz) * limit
-			if absf(speed) > 4.0:
-				speed *= 0.88
+			var nz := signf(dz)
+			wz = near_gz + nz * limit
+			if absf(speed) > 4.0 and fwd.y * nz > 0.05:
+				speed *= damp
 		shake = maxf(shake, 0.25)
 		if mode == M_VIP:
 			comfort = maxf(0.0, comfort - 12.0 * dt)
@@ -633,22 +832,59 @@ func _update_junctions(dt: float) -> void:
 	var near_cx := int(roundf(wx / GRID))
 	var near_cz := int(roundf(wz / GRID))
 	var cell := Vector2i(near_cx, near_cz)
-	var d_center := Vector2(wx - float(near_cx) * GRID, wz - float(near_cz) * GRID).length()
+	cur_cell = cell
+	var center := Vector2(float(near_cx) * GRID, float(near_cz) * GRID)
+	var d_center := Vector2(wx - center.x, wz - center.y).length()
 	var card := _cardinal_dir()
 
-	# Center-lane tracking in Lane Drive & Signal submission
-	if d_center > 12.0:
+	# Straight-segment lane tracking, wrong-way detection & Lane Drive enforcement
+	wrong_way = false
+	if d_center > 13.5:
 		var is_ew := (card == 1 or card == 3)
-		var off := (wz - float(near_cz) * GRID) if is_ew else (wx - float(near_cx) * GRID)
-		var in_lane := absf(absf(off) - LANE_INNER) < 1.25 or absf(absf(off) - LANE_OUTER) < 1.25
+		var fwd_dir: Vector2 = DIRS[card]
+		var right_dir := Vector2(-fwd_dir.y, fwd_dir.x)
+		var road_off := Vector2(wx - center.x, wz - center.y).dot(right_dir)
+		if speed > 3.0 and road_off < -0.55:
+			wrong_way = true
+			if wrong_way_warn_timer <= 0.0:
+				wrong_way_warn_timer = 2.6
+				events.append({"type": "warn", "msg": "WRONG LANE — KEEP RIGHT!"})
+			if mode == M_VIP:
+				comfort = maxf(0.0, comfort - 8.0 * dt)
+		var in_lane := road_off >= -0.25 and road_off <= ROAD_HALF - 0.65
 		if in_lane and absf(speed) > 3.0:
 			lane_score_dist += absf(speed) * dt
+			off_lane_timer = maxf(0.0, off_lane_timer - dt * 1.4)
 			if sub_kind == "lane" and not sub_done:
 				sub_prog += absf(speed) * dt
 				if sub_prog >= sub_goal:
 					sub_done = true
 					bonus_credits += 40
 					events.append({"type": "submission", "msg": "SUBMISSION: CLEAN LANE +40 CR!"})
+		elif mode == M_LANE and started and absf(speed) > 2.5 and not in_lane:
+			off_lane_timer += dt
+			if lane_warn_timer <= 0.0:
+				lane_warn_timer = 1.2
+				off_lane_hits += 1
+				events.append({"type": "warn", "msg": "STAY IN RIGHT LANE!"})
+			if off_lane_timer >= 2.2:
+				_finish(false, "Outside the lane")
+				return
+	else:
+		off_lane_timer = maxf(0.0, off_lane_timer - dt * 0.5)
+
+	# Global red-light detection across ALL intersections (incl. Free City & non-route cells!)
+	var red_key := "%d_%d_%d" % [cell.x, cell.y, int(floor(elapsed / 7.0))]
+	if d_center > 16.0:
+		last_junction_key = ""
+	elif d_center < 10.6 and speed > 3.8 and red_key != last_junction_key:
+		var axis_ew_all := (card == 1 or card == 3)
+		if light_state_for_axis(cell, axis_ew_all) == 2:
+			red_violations += 1
+			last_junction_key = red_key
+			events.append({"type": "red_light"})
+			if mode == M_VIP:
+				comfort = maxf(0.0, comfort - 15.0)
 
 	if sub_kind == "signal" and not sub_done and signal_dir != 0 and route_idx < route_nodes.size():
 		var nj := next_junction()
@@ -658,7 +894,8 @@ func _update_junctions(dt: float) -> void:
 			events.append({"type": "submission", "msg": "SUBMISSION: BLINKER +35 CR!"})
 
 	if mode == M_PARK or route_nodes.is_empty() or route_idx >= route_nodes.size():
-		cur_dir = card
+		if gear_mode != GEAR_R:
+			cur_dir = card
 		return
 
 	var target_cell: Vector2i = route_nodes[route_idx]
@@ -670,23 +907,22 @@ func _update_junctions(dt: float) -> void:
 			turn_cmd_dir = posmod(cur_dir + target_turn, 4)
 			turn_entered_sig = signal_dir
 			turn_entered_cell = cell
-			# Check red light at entry!
-			var key := "%d_%d_%d" % [cell.x, cell.y, route_idx]
-			if key != last_junction_key and absf(speed) > 4.2:
-				var axis_ew := (cur_dir == 1 or cur_dir == 3)
-				var lst := light_state_for_axis(cell, axis_ew)
-				if lst == 2:
-					red_violations += 1
-					last_junction_key = key
-					events.append({"type": "red_light"})
-					if mode == M_VIP:
-						comfort = maxf(0.0, comfort - 15.0)
+			turn_entry_vec = (Vector2(wx, wz) - center).normalized()
+			turn_entered_ok = (target_turn == 0) or (signal_dir == target_turn)
+		elif signal_dir == target_turn:
+			# Fair window: flipping the blinker ON right inside the junction still counts!
+			turn_entered_sig = signal_dir
+			turn_entered_ok = true
 	elif turn_in_progress and d_center > 12.5:
 		turn_in_progress = false
+		var exit_vec := (Vector2(wx, wz) - center).normalized()
+		# If driver reversed/backed out onto the exact same arm they entered from, cancel turn cleanly!
+		if turn_entry_vec.length() > 0.1 and exit_vec.dot(turn_entry_vec) > 0.65:
+			return
 		cur_dir = card
-		completed_turns += 1
 		if card == turn_cmd_dir:
-			var sig_ok := (target_turn == 0) or (turn_entered_sig == target_turn)
+			completed_turns += 1
+			var sig_ok := turn_entered_ok or (target_turn == 0) or (turn_entered_sig == target_turn)
 			var spd_ok := absf(speed) * 3.6 < 66.0
 			if sig_ok and spd_ok:
 				perfect_turns += 1
@@ -697,17 +933,16 @@ func _update_junctions(dt: float) -> void:
 				events.append({"type": "perfect_turn", "gain": gain, "combo": combo})
 			else:
 				events.append({"type": "good_turn", "need_sig": not sig_ok})
+			route_idx += 1
+			signal_dir = 0
+			if route_idx >= route_nodes.size() and completed_turns < target_turns:
+				_rebuild_from(cell, card)
 		else:
 			missed_turns += 1
 			events.append({"type": "reroute"})
-			# Dynamically rebuild next route segments from player's ACTUAL cell & direction!
 			_rebuild_from(cell, card)
 			return
-		route_idx += 1
-		signal_dir = 0
-		if route_idx >= route_nodes.size() and completed_turns < target_turns:
-			_rebuild_from(cell, card)
-	else:
+	elif gear_mode != GEAR_R:
 		cur_dir = card
 
 func _rebuild_from(cell: Vector2i, d: int) -> void:
@@ -729,50 +964,117 @@ func _update_traffic(dt: float) -> void:
 	var ppos := Vector2(wx, wz)
 	var p_fwd := Vector2(sin(yaw), -cos(yaw))
 	var p_right := Vector2(cos(yaw), sin(yaw))
-	for car in traffic:
+	var spec := vspec()
+	var p_hlen := float(spec.length) * 0.5
+	var p_hwid := float(spec.width) * 0.5
+
+	for i in traffic.size():
+		var car: Dictionary = traffic[i]
 		var d: int = int(car.dir)
 		var fwd: Vector2 = DIRS[d]
+		var right := Vector2(-fwd.y, fwd.x)
 		var cx := float(car.x)
 		var cz := float(car.z)
-		# Stop gently for red lights right before intersections!
+		var cpos := Vector2(cx, cz)
+		var c_hlen := float(car.get("len", 4.4)) * 0.5
+		var c_hwid := float(car.get("wid", 1.88)) * 0.5
+
+		# 1. Stop gently for red lights cleanly BEFORE stop bar
 		var gx := int(roundf(cx / GRID))
 		var gz := int(roundf(cz / GRID))
 		var inter := Vector2(float(gx) * GRID, float(gz) * GRID)
-		var ahead := (inter - Vector2(cx, cz)).dot(fwd)
+		var ahead := (inter - cpos).dot(fwd)
 		var stop := false
-		if ahead > 7.5 and ahead < 13.5:
+		var tgt_v := float(car.v_base)
+		if ahead > 7.5 and ahead < 20.5:
 			var axis_ew := (d == 1 or d == 3)
 			if light_state_for_axis(Vector2i(gx, gz), axis_ew) == 2:
 				stop = true
+				tgt_v = 0.0
+
+		# 2. Car-following against other traffic cars (no ghost stacking!)
+		for j in traffic.size():
+			if i == j: continue
+			var other: Dictionary = traffic[j]
+			var orel := Vector2(float(other.x) - cx, float(other.z) - cz)
+			var ogap := orel.dot(fwd)
+			var olat := absf(orel.dot(right))
+			var safe_gap := c_hlen + float(other.get("len", 4.4)) * 0.5 + 4.5
+			if ogap > 0.0 and ogap < safe_gap + 7.5 and olat < 2.1:
+				if ogap < safe_gap:
+					tgt_v = 0.0
+					stop = true
+				else:
+					tgt_v = minf(tgt_v, float(other.v))
+					if float(other.v) < float(car.v) - 1.0:
+						stop = true
+
+		# 3. Stop/slow for construction barricades ahead in the same lane
+		for b in barricades:
+			var brel := Vector2(float(b.x) - cx, float(b.z) - cz)
+			var bgap := brel.dot(fwd)
+			var blat := absf(brel.dot(right))
+			if bgap > 0.0 and bgap < c_hlen + 8.0 and blat < 2.3:
+				tgt_v = 0.0
+				stop = true
+
+		# 4. Brake gently if player is right ahead in the same lane
+		var prel := ppos - cpos
+		var pgap := prel.dot(fwd)
+		var plat := absf(prel.dot(right))
+		if pgap > 0.0 and pgap < c_hlen + p_hlen + 7.5 and plat < 2.1:
+			if pgap < c_hlen + p_hlen + 2.8:
+				tgt_v = 0.0
+				stop = true
+			else:
+				tgt_v = minf(tgt_v, maxf(0.0, speed * fwd.dot(p_fwd)))
+
 		car.braking = stop
-		var tgt_v := 0.0 if stop else float(car.v_base)
-		car.v = move_toward(float(car.v), tgt_v, (12.0 if stop else 4.5) * dt)
+		car.v = move_toward(float(car.v), tgt_v, (13.0 if stop else 4.5) * dt)
 		cx += fwd.x * float(car.v) * dt
 		cz += fwd.y * float(car.v) * dt
-		# Wrap/recycle cars farther than 140m from player
+
+		# Recycle cars farther than 155m safely outside intersections & without overlapping others!
 		if Vector2(cx, cz).distance_to(ppos) > 155.0:
+			var pgx := int(roundf(wx / GRID))
+			var pgz := int(roundf(wz / GRID))
 			var nd := rng.randi() % 4
-			var nfwd: Vector2 = DIRS[nd]
-			var pgx := int(roundf(wx / GRID)) + rng.randi_range(-1, 1)
-			var pgz := int(roundf(wz / GRID)) + rng.randi_range(-1, 1)
-			var np := _road_pos_for(pgx, pgz, nd, rng.randf_range(-52.0, 52.0), float(car.lane))
-			if np.distance_to(ppos) < 35.0:
-				np += nfwd * 55.0
-			cx = np.x; cz = np.y; car.dir = nd
+			var np := Vector2(cx, cz)
+			for _try in 12:
+				nd = rng.randi() % 4
+				var sgx := pgx + rng.randi_range(-1, 1)
+				var sgz := pgz + rng.randi_range(-1, 1)
+				var along := rng.randf_range(18.0, 54.0) * (-1.0 if rng.randi() % 2 == 0 else 1.0)
+				var cand := _road_pos_for(sgx, sgz, nd, along, float(car.lane))
+				if cand.distance_to(ppos) < 38.0:
+					continue
+				if mode == M_PARK and cand.distance_to(park_pos) < 16.0:
+					continue
+				var occ := false
+				for j in traffic.size():
+					if i == j: continue
+					if cand.distance_to(Vector2(float(traffic[j].x), float(traffic[j].z))) < 14.0:
+						occ = true; break
+				if not occ:
+					np = cand; break
+			cx = np.x; cz = np.y; car.dir = nd; car.v = float(car.v_base); car.passed = false
 		car.x = cx; car.z = cz
 
-		# Player-vs-traffic collision & near-miss!
+		# 5. Dimension-accurate player-vs-traffic collision & normal push-apart + near-miss!
 		var rel := Vector2(cx, cz) - ppos
 		var dist := rel.length()
-		if dist < 3.05:
+		var hit_r_fwd := p_hlen + (c_hlen if absf(p_fwd.dot(fwd)) > 0.7 else c_hwid)
+		var hit_r_lat := p_hwid + (c_hwid if absf(p_fwd.dot(fwd)) > 0.7 else c_hlen)
+		if dist < hit_r_fwd + 1.2:
 			var r_fwd := rel.dot(p_fwd)
 			var r_lat := rel.dot(p_right)
-			if absf(r_fwd) < 3.15 and absf(r_lat) < 1.80:
-				_on_hit(maxf(4.0, absf(speed)), "traffic")
-				wx -= p_fwd.x * 1.15
-				wz -= p_fwd.y * 1.15
+			if absf(r_fwd) < hit_r_fwd and absf(r_lat) < hit_r_lat:
+				_on_hit(maxf(4.0, maxf(absf(speed), float(car.v))), "traffic")
+				var sep := (-rel).normalized() if dist > 0.05 else -p_fwd
+				wx += sep.x * 0.95
+				wz += sep.y * 0.95
 				car.passed = true
-		elif dist < 5.0 and not bool(car.passed) and absf(speed) > 9.0:
+		elif dist < hit_r_fwd + 1.85 and not bool(car.passed) and absf(speed) > 9.0 and impact <= 0.0:
 			car.passed = true
 			near_misses += 1
 			combo += 1
@@ -783,22 +1085,40 @@ func _update_traffic(dt: float) -> void:
 			car.passed = false
 
 func _update_barricades() -> void:
+	var spec := vspec()
+	var p_rad := maxf(float(spec.width), 1.8) * 0.45
 	for b in barricades:
-		var d := Vector2(wx - float(b.x), wz - float(b.z)).length()
-		if d < 2.25:
+		var bx := float(b.x)
+		var bz := float(b.z)
+		var dx := wx - bx
+		var dz := wz - bz
+		var half_x := (0.45 if int(b.axis) == 1 else 1.42) + p_rad
+		var half_z := (1.42 if int(b.axis) == 1 else 0.45) + p_rad
+		if absf(dx) < half_x and absf(dz) < half_z:
 			_on_hit(maxf(5.0, absf(speed) * 0.8), "barricade")
-			wx += signf(wx - float(b.x)) * 1.4
+			# Push safely along separation normal (never zero when head-on dead center!)
+			var sep := Vector2(dx, dz)
+			if sep.length() < 0.05:
+				sep = -Vector2(sin(yaw), -cos(yaw))
+			else:
+				sep = sep.normalized()
+			wx += sep.x * 1.35
+			wz += sep.y * 1.35
 
 func _on_hit(spd: float, kind: String) -> void:
+	if impact > 0.0:
+		return
 	var armor := float(vspec().armor)
 	collisions += 1
+	combo = 0
+	combo_timer = 0.0
 	var dmg := clampi(int((0.28 * spd + 1.5) / armor), 1, 14)
 	body_hp = maxi(0, body_hp - dmg)
 	engine_hp = maxi(0, engine_hp - int(dmg * 0.4))
 	tire_hp = maxi(0, tire_hp - int(dmg * 0.3))
 	sync_condition()
 	speed *= 0.38
-	impact = 1.0
+	impact = 0.92
 	shake = 1.0
 	hitstop_req = 0.045
 	if mode == M_VIP:
@@ -808,30 +1128,47 @@ func _on_hit(spd: float, kind: String) -> void:
 	events.append({"type": "crash", "strength": clampf(spd / 25.0, 0.4, 1.0), "kind": kind})
 
 func _finish(ok: bool, msg: String) -> void:
+	if not result.is_empty():
+		return
 	won = ok
 	result = msg
 	stars = 0
 	star_notes.clear()
 	if ok:
 		stars = 1
-		if collisions == 0:
+		if collisions == 0 and red_violations == 0:
 			stars += 1
 			star_notes.append("0 CRASHES")
 		if mode == M_CITY_TURN and perfect_turns >= 2 and red_violations == 0:
 			stars += 1
 			star_notes.append("PERFECT TURNS")
-		elif mode == M_PARK and park_hold >= 0.0 and collisions == 0:
-			stars = 3
-			star_notes.append("CLEAN PARK")
-		elif mode == M_DRIFT and drift_total >= drift_target * 1.25:
+		elif mode == M_PARK:
+			var dist_bay := Vector2(wx, wz).distance_to(park_pos)
+			var time_ok := elapsed <= (40.0 if park_requires_rev else 30.0)
+			if collisions == 0 and red_violations == 0 and dist_bay < 1.25 and time_ok:
+				stars = 3
+				star_notes.append("VALET PARK")
+		elif mode == M_DRIFT and drift_total >= drift_target * 1.2:
 			stars += 1
 			star_notes.append("LONG DRIFTS")
+		elif mode == M_FUEL and fuel >= 0.30:
+			stars += 1
+			star_notes.append("ECO MASTER")
+		elif mode == M_LANE and off_lane_hits == 0 and red_violations == 0:
+			stars += 1
+			star_notes.append("CLEAN LANE")
+		elif mode == M_PURSUIT and police_gap >= 24.0:
+			stars += 1
+			star_notes.append("CLEAN ESCAPE")
 		elif mode == M_VIP and comfort >= 82.0:
 			stars += 1
 			star_notes.append("VIP HAPPY")
 		elif mode == M_HEAVY and cargo_hp >= 82.0:
 			stars += 1
 			star_notes.append("CARGO SAFE")
+		elif mode == M_BROKEN_BRAKE and collisions == 0 and missed_turns == 0:
+			stars += 1
+			star_notes.append("COOL HEAD")
 		elif red_violations == 0 and missed_turns == 0:
 			stars += 1
 			star_notes.append("CLEAN ROUTE")

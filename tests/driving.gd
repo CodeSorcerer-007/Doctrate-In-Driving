@@ -117,7 +117,7 @@ func _initialize() -> void:
 	var drain := drive_smart(Drive.HIGHWAY, true, 0, -1, 1)
 	check(drain.won, "highway completes in rain")
 
-	# 2b. Verify cross-traffic collision & Hot Pursuit short-fail exploit fix
+	# 2b. Verify cross-traffic collision (incl. stopped!) & Hot Pursuit short-fail exploit fix
 	var xcol := Drive.new()
 	xcol.start(Drive.CITY)
 	xcol.started = true
@@ -127,6 +127,42 @@ func _initialize() -> void:
 	xcol.cross_traffic[0].x = 0.0
 	xcol.update_cross_traffic(DT, xcol.vspec())
 	check(xcol.collisions >= 1, "cross traffic collides on overlap")
+
+	var xstop := Drive.new()
+	xstop.start(Drive.CITY)
+	xstop.started = true
+	xstop.s = float(xstop.cross_traffic[0].s)
+	xstop.x = 0.0
+	xstop.speed = 0.0
+	xstop.cross_traffic[0].x = 0.0
+	xstop.update_cross_traffic(DT, xstop.vspec())
+	check(xstop.collisions >= 1, "cross traffic collides even when player is stopped")
+
+	# 2c. SPEED mode overrides Titan Haul so 130 km/h is achievable
+	var sp_trk := Drive.new()
+	sp_trk.vehicle_id = 3
+	sp_trk.start(Drive.SPEED)
+	check(not bool(sp_trk.vspec().truck) and float(sp_trk.vspec().vmax) * 3.6 >= 130.0, "SPEED mode substitutes reachable car for Titan Haul")
+
+	# 2d. Traffic behind stopped player brakes instead of pushing at full cruise; wrap avoids overlap
+	var rear_t := Drive.new()
+	rear_t.start(Drive.HIGHWAY)
+	rear_t.started = true
+	rear_t.s = 50.0; rear_t.x = 0.0; rear_t.speed = 0.0
+	rear_t.traffic.clear()
+	rear_t.traffic.append({"x": 0.0, "target_x": 0.0, "lane": 1, "s": 40.0, "v": 16.0, "cruise": 16.0, "id": 0, "kind": "sedan", "len": 4.4, "wid": 1.88, "braking": false, "signal_dir": 0, "signal_t": 0.0, "passed": false, "color_idx": 0})
+	rear_t.update_traffic(DT, rear_t.vspec())
+	check(bool(rear_t.traffic[0].braking) and float(rear_t.traffic[0].v) < 16.0, "highway traffic brakes for stopped player ahead")
+
+	var wrap_t := Drive.new()
+	wrap_t.start(Drive.HIGHWAY)
+	wrap_t.started = true
+	wrap_t.s = 200.0
+	wrap_t.traffic.clear()
+	wrap_t.traffic.append({"x": -3.8, "target_x": -3.8, "lane": 0, "s": 685.0, "v": 15.0, "cruise": 15.0, "id": 0, "kind": "sedan", "len": 4.4, "wid": 1.88, "braking": false, "signal_dir": 0, "signal_t": 0.0, "passed": false, "color_idx": 0})
+	wrap_t.traffic.append({"x": -3.8, "target_x": -3.8, "lane": 0, "s": 5.0, "v": 15.0, "cruise": 15.0, "id": 1, "kind": "sedan", "len": 4.4, "wid": 1.88, "braking": false, "signal_dir": 0, "signal_t": 0.0, "passed": false, "color_idx": 1})
+	wrap_t.update_traffic(DT, wrap_t.vspec())
+	check(Vector2(float(wrap_t.traffic[1].x), float(wrap_t.traffic[1].s)).distance_to(Vector2(float(wrap_t.traffic[0].x), float(wrap_t.traffic[0].s))) > 10.0, "wrapped traffic avoids overlapping existing car")
 
 	var afk := Drive.new()
 	afk.start(Drive.PURSUIT)

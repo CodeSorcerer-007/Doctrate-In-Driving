@@ -14,6 +14,7 @@ const SAVE_VER := 3
 const FPS_CAPS := [0, 60, 90, 120, 144, 40] # 0 = AUTO (Display Hz with VSync ON, uncapped with VSync OFF)
 const M_BROKEN_BRAKE_SLOT := 12
 const M_DRIFT_KING_SLOT := 13
+const SOLO_SLOTS := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13]
 const CITY_SLOT_MAP := {
 	1: CitySim.M_CITY_TURN,
 	2: CitySim.M_LANE,
@@ -119,6 +120,8 @@ var prev_cross_x := PackedFloat32Array()
 var prev_c_wx := 0.0
 var prev_c_wz := 0.0
 var prev_c_yaw := 0.0
+var prev_c_police_pos := Vector2.ZERO
+var prev_c_police_yaw := 0.0
 var prev_c_traffic: Array[Vector3] = [] # x, z, dir
 var _cone_mesh: CylinderMesh
 var _cone_stripe_mesh: CylinderMesh
@@ -273,6 +276,8 @@ func _snapshot_prev_state() -> void:
 		prev_c_wx = city_sim.wx
 		prev_c_wz = city_sim.wz
 		prev_c_yaw = city_sim.yaw
+		prev_c_police_pos = city_sim.police_pos
+		prev_c_police_yaw = city_sim.police_yaw
 		prev_police_gap = city_sim.police_gap
 		var tn_c := city_sim.traffic.size()
 		if prev_c_traffic.size() != tn_c:
@@ -317,7 +322,7 @@ func today_key() -> String:
 func daily_mode() -> int:
 	var d := Time.get_date_dict_from_system()
 	var seed_val := int(d.year) * 372 + int(d.month) * 31 + int(d.day)
-	return seed_val % Drive.FREE
+	return int(SOLO_SLOTS[seed_val % SOLO_SLOTS.size()])
 
 func is_daily_complete() -> bool:
 	return daily_done_date == today_key()
@@ -438,34 +443,52 @@ func apply_player_style() -> void:
 			current_plate_text()
 		)
 
+func sync_career_to_city() -> void:
+	city_sim.vehicle_id = sim.vehicle_id
+	city_sim.difficulty = sim.difficulty
+	city_sim.weather = sim.weather
+	city_sim.traffic_density = sim.traffic_density
+	city_sim.manual_gear = sim.manual_gear
+	city_sim.upgrade = sim.upgrade
+	city_sim.brake_lv = sim.brake_lv
+	city_sim.grip_lv = sim.grip_lv
+	city_sim.eco_lv = sim.eco_lv
+	city_sim.body_hp = sim.body_hp
+	city_sim.engine_hp = sim.engine_hp
+	city_sim.tire_hp = sim.tire_hp
+	city_sim.sync_condition()
+	city_sim.owned_truck_bonus = owned.has(3)
+
 func begin(mode: int, second := false, stay_silent := false, override_biome := -1, park_stage := -1) -> void:
 	active_slot = mode
 	var use_city: bool = CITY_SLOT_MAP.has(mode) and not (mode == 10 and free_biome == Drive.BIOME_COAST) and not stay_silent
 	if use_city:
 		_set_world_city(true)
 		var c_mode: int = int(CITY_SLOT_MAP[mode])
-		city_sim.vehicle_id = sim.vehicle_id
-		city_sim.difficulty = sim.difficulty
-		city_sim.weather = sim.weather
-		city_sim.traffic_density = sim.traffic_density
-		city_sim.upgrade = sim.upgrade
-		city_sim.brake_lv = sim.brake_lv
-		city_sim.grip_lv = sim.grip_lv
-		city_sim.eco_lv = sim.eco_lv
-		city_sim.body_hp = sim.body_hp
-		city_sim.engine_hp = sim.engine_hp
-		city_sim.tire_hp = sim.tire_hp
-		city_sim.sync_condition()
-		city_sim.owned_truck_bonus = owned.has(3)
+		sync_career_to_city()
 		var bo := override_biome if override_biome >= 0 else (free_biome if mode == 10 else -1)
 		var ps := park_stage if park_stage >= 0 else sim.park_stage
 		city_sim.start(c_mode, bo, ps)
-		# Keep Drive sim header metadata synced for backwards-compatible HUD/test inspection!
+		# Keep Drive sim header metadata synced AND clear stale highway run state!
 		sim.mode = mode if mode < 12 else Drive.FREE
 		sim.biome = city_sim.biome
 		sim.park_stage = ps
 		sim.result = ""
 		sim.won = false
+		sim.started = false
+		sim.speed = 0.0; sim.steering = 0.0; sim.yaw = 0.0
+		sim.braking = false; sim.handbrake = false; sim.reverse = false
+		sim.gear = 1; sim.signal_dir = 0; sim.on_rumble = false
+		sim.headlights = city_sim.headlights
+		sim.slip = 0.0; sim.slipstream = 0.0; sim.streak = 0.0
+		sim.elapsed = 0.0; sim.max_speed_kmh = 0.0
+		sim.collisions = 0; sim.near_misses = 0; sim.combo = 0; sim.combo_timer = 0.0
+		sim.red_violations = 0; sim.traps_hit = 0; sim.draft_count = 0
+		sim.bonus_credits = 0; sim.stars = 0; sim.reward = 0
+		sim.fuel = 1.0; sim.comfort = 100.0; sim.cargo_hp = 100.0
+		sim.nitro = 1.0; sim.nitro_active = false
+		sim.impact = 0.0; sim.shake = 0.0; sim.police_x = 0.0; sim.police_gap = city_sim.police_gap
+		sim.star_notes.clear(); sim.new_badges.clear(); sim.ghost_samples.clear()
 		rain_amt = 1.0 if city_sim.weather == 1 else 0.0
 		city.apply_biome(city_sim.biome)
 		patrol.apply_biome(Drive.BIOMES[clampi(city_sim.biome, 0, Drive.BIOMES.size() - 1)], rain_amt)
@@ -555,27 +578,36 @@ func backfill_badges() -> void:
 
 func check_badges(on_finish := false) -> void:
 	var unlock_ids := []
-	if on_finish and sim.won and sim.mode < Drive.FREE:
+	var is_solo_mission: bool = active_slot != 10 and active_slot != 11
+	var run_won: bool = city_sim.won if in_city else sim.won
+	var run_hits: int = city_sim.collisions if in_city else sim.collisions
+	var run_stars: int = city_sim.stars if in_city else sim.stars
+	var run_wx: int = city_sim.weather if in_city else sim.weather
+	var run_red: int = city_sim.red_violations if in_city else sim.red_violations
+	var run_comf: float = city_sim.comfort if in_city else sim.comfort
+	var run_near: int = city_sim.near_misses if in_city else sim.near_misses
+
+	if on_finish and run_won and is_solo_mission:
 		unlock_ids.append("first_win")
-		if sim.collisions == 0:
+		if run_hits == 0:
 			unlock_ids.append("clean_run")
-		if sim.stars >= 3:
+		if run_stars >= 3:
 			unlock_ids.append("three_star")
-		if sim.weather == 1:
+		if run_wx == 1:
 			unlock_ids.append("rain_pro")
-		if sim.mode == Drive.PARK and sim.stars >= 3:
+		if active_slot == Drive.PARK and run_stars >= 3:
 			unlock_ids.append("park_pro")
-		if sim.mode == Drive.CITY and sim.red_violations == 0:
+		if active_slot == Drive.CITY and run_red == 0:
 			unlock_ids.append("city_law")
-		if sim.mode == Drive.TAXI and sim.comfort >= 85.0:
+		if active_slot == Drive.TAXI and run_comf >= 85.0:
 			unlock_ids.append("taxi_vip")
-		if sim.mode == Drive.PURSUIT:
+		if active_slot == Drive.PURSUIT:
 			unlock_ids.append("escape")
-	if sim.draft_count >= 1:
+	if not in_city and sim.draft_count >= 1:
 		unlock_ids.append("draft_ace")
-	if sim.traps_hit >= 1:
+	if not in_city and sim.traps_hit >= 1:
 		unlock_ids.append("speed_trap")
-	if sim.near_misses >= 3:
+	if run_near >= 3:
 		unlock_ids.append("near_5")
 	if owned.size() >= 3:
 		unlock_ids.append("collector")
@@ -783,7 +815,10 @@ func reset_profile() -> void:
 	sim.body_hp = 100
 	sim.engine_hp = 100
 	sim.tire_hp = 100
+	sim.park_stage = 0
 	sim.sync_condition()
+	city_sim.park_stage = 0
+	sync_career_to_city()
 	best.clear()
 	stars_map.clear()
 	badges.clear()
@@ -851,10 +886,6 @@ func _physics_process(dt: float) -> void:
 
 	_snapshot_prev_state()
 	if in_city:
-		if Input.is_key_pressed(KEY_1): city_sim.set_gear(CitySim.GEAR_P)
-		elif Input.is_key_pressed(KEY_2): city_sim.set_gear(CitySim.GEAR_R)
-		elif Input.is_key_pressed(KEY_3): city_sim.set_gear(CitySim.GEAR_N)
-		elif Input.is_key_pressed(KEY_4): city_sim.set_gear(CitySim.GEAR_D)
 		city_sim.step(dt, steer, gas, brake, hbrake, use_nitro)
 		if city_sim.hitstop_req > 0.0:
 			hitstop_timer = city_sim.hitstop_req
@@ -863,6 +894,9 @@ func _physics_process(dt: float) -> void:
 		sim.speed = city_sim.speed
 		sim.steering = city_sim.steering
 		sim.braking = city_sim.braking
+		sim.handbrake = city_sim.handbraking
+		sim.on_rumble = city_sim.on_curb
+		sim.slip = city_sim.drift_slip
 		sim.reverse = (city_sim.gear_mode == CitySim.GEAR_R)
 		sim.gear = city_sim.gear
 		sim.headlights = city_sim.headlights
@@ -912,6 +946,14 @@ func _physics_process(dt: float) -> void:
 				"near_miss":
 					hud.popup("NEAR MISS ×%d  +%d CR" % [int(cev.get("combo", 1)), int(cev.get("gain", 25))], Hud.LIME)
 					vibrate(25)
+					check_badges(false)
+				"park_beep":
+					if bool(cev.get("aligned", false)):
+						flash_sound_cue("ALIGNED — SHIFT P!", 450)
+					else:
+						flash_sound_cue("BAY BEEP", 280)
+				"horn":
+					flash_sound_cue("HONK!", 650); vibrate(20)
 				"shift":
 					vibrate(18)
 		if not city_sim.result.is_empty():
@@ -925,6 +967,7 @@ func _physics_process(dt: float) -> void:
 			check_badges(true)
 			credits += sim.reward
 			last_daily_bonus = 0
+			last_best_flag = false
 			if sim.won and active_slot == daily_mode() and not is_daily_complete():
 				daily_done_date = today_key()
 				last_daily_bonus = 120
@@ -1003,6 +1046,7 @@ func _physics_process(dt: float) -> void:
 		check_badges(true)
 		credits += sim.reward
 		last_daily_bonus = 0
+		last_best_flag = false
 		if sim.won and sim.mode == daily_mode() and not is_daily_complete():
 			daily_done_date = today_key()
 			last_daily_bonus = 120
@@ -1068,8 +1112,9 @@ func _process(dt: float) -> void:
 		city.turn_arrow.visible = false
 	if hud.page == "":
 		var fx_pos := Vector3(city_sim.wx, 0.0, city_sim.wz) if in_city else Vector3(Drive.bend_for(sim.s, sim.biome) + sim.x, 0.0, -sim.s)
+		var fx_yaw := (city_sim.yaw + city_sim.drift_slip * 0.45) if in_city else (Drive.heading_for(sim.s, sim.biome) + sim.yaw)
 		if countdown <= 0.0 and hitstop_timer <= 0.0:
-			fx.emit_driving(fx_pos, city_sim.yaw if in_city else sim.yaw, city_sim.speed if in_city else sim.speed, city_sim.drift_slip if in_city else sim.slip, city_sim.braking if in_city else sim.braking, city_sim.nitro_active if in_city else sim.nitro_active, city_sim.body_hp if in_city else sim.body_hp, rain_amt, dt, city_sim.biome if in_city else sim.biome)
+			fx.emit_driving(fx_pos, fx_yaw, city_sim.speed if in_city else sim.speed, city_sim.drift_slip if in_city else sim.slip, city_sim.braking if in_city else sim.braking, city_sim.nitro_active if in_city else sim.nitro_active, city_sim.body_hp if in_city else sim.body_hp, rain_amt, dt, city_sim.biome if in_city else sim.biome)
 		fx.step(dt)
 	elif hud.page == "garage":
 		if rain_amt > 0.1:
@@ -1105,9 +1150,12 @@ func update_view(dt: float) -> void:
 		patrol.visible = city_sim.mode == CitySim.M_PURSUIT and city_sim.police_gap < 135.0
 		if patrol.visible:
 			var pb := sin(time_sec * 18.0)
-			patrol.position = Vector3(city_sim.police_pos.x, 0.0, city_sim.police_pos.y)
-			patrol.rotation.y = -city_sim.police_yaw
-			patrol.animate(city_sim.speed * dt, 0.0, false, false, true, 0, c_blink, 0.0, 0.0, pb)
+			var ppos_v := prev_c_police_pos.lerp(city_sim.police_pos, ca) if (c_interp and prev_c_police_pos.distance_to(city_sim.police_pos) < 16.0) else city_sim.police_pos
+			var pyaw_v := lerp_angle(prev_c_police_yaw, city_sim.police_yaw, ca) if c_interp else city_sim.police_yaw
+			patrol.position = Vector3(ppos_v.x, 0.0, ppos_v.y)
+			patrol.rotation.y = -pyaw_v
+			patrol.enamel.set_shader_parameter("beacon", pb)
+			patrol.animate(city_sim.speed * dt if city_sim.started else 0.0, 0.0, false, false, true, 0, c_blink, 0.0, 0.0, pb)
 		ghost_car.visible = false
 
 		for i in cars.size():

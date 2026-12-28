@@ -38,6 +38,7 @@ var _bg_muted := false
 var last_pitch_base := 1.0
 var _duck := 1.0
 var _last_music_out := -1.0
+var _prev_signal_blink := false
 
 func _ready() -> void:
 	var rng := RandomNumberGenerator.new()
@@ -445,7 +446,7 @@ func update(rpm_val: float, speed_abs: float, slip_val: float, braking_hard: boo
 	elif siren.playing:
 		siren.stop()
 
-	if signal_dir != 0 and signal_blink:
-		if not sfx_tick.playing:
-			sfx_tick.pitch_scale = 1.08
-			sfx_tick.play()
+	if signal_dir != 0 and signal_blink and not _prev_signal_blink:
+		sfx_tick.pitch_scale = 1.08
+		sfx_tick.play()
+	_prev_signal_blink = (signal_dir != 0 and signal_blink)

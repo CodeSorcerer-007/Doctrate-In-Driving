@@ -1,4 +1,4 @@
-# Doctrate Driving — v4.3.0
+# Doctrate Driving — v4.3.1
 
 <p align="center">
   <img src="docs/media/brag.gif" alt="Doctrate Driving v4.1 Launch Brag" width="760" />
@@ -8,12 +8,13 @@ An original, completely offline Android 3D driving game built with **Godot 4.7.2
 
 ## Download APK
 
-- **Android ARM64 (v4.3.0, versionCode 11, signed v2+v3, ~27.3 MiB / 28.7 MB):** [releases/Doctrate-Driving-v4.3.0.apk](releases/Doctrate-Driving-v4.3.0.apk)
+- **GitHub Release (v4.3.1):** [Releases / v4.3.1](https://github.com/CodeSorcerer-007/Doctrate-In-Driving/releases/tag/v4.3.1)
+- **Android ARM64 (v4.3.1, versionCode 12, signed v2+v3, ~27.3 MiB / 28.7 MB):** [releases/Doctrate-Driving-v4.3.1.apk](releases/Doctrate-Driving-v4.3.1.apk)
 - **Full launch video (with audio, 1280×640 30 fps):** [brag-output/brag.mp4](brag-output/brag.mp4)
 
-> Requires Android 7.0+ (arm64-v8a) with OpenGL ES 3. No internet permission requested. Sideload APK is signed with the same local dev keystore (`CN=Godot`) as v4.2.0 for seamless upgrades; supply your own production keystore via `GODOT_ANDROID_KEYSTORE_RELEASE_*` env vars before Play Store submission.
+> Requires Android 7.0+ (arm64-v8a) with OpenGL ES 3. No internet permission requested. Sideload APK is signed with the same local dev keystore (`CN=Godot`) as v4.2.0 and v4.3.0 for seamless upgrades; supply your own production keystore via `GODOT_ANDROID_KEYSTORE_RELEASE_*` env vars before Play Store submission.
 
-## Screenshots (v4.3.0 Desktop GTX 1650 `1280×720`, UI modals from v4.1.1)
+## Screenshots (v4.3.0–v4.3.1 Desktop GTX 1650 `1280×720`, UI modals from v4.1.1)
 
 | Title & Sunset Coast (Mounted Wing, Tapered Fin & Horizon) | Garage 2.0 (`ENV: RAIN` + Grounded Sill Glow) |
 | :---: | :---: |
@@ -42,6 +43,22 @@ An original, completely offline Android 3D driving game built with **Godot 4.7.2
 | Unlockable Badges (12 Total) | Tabbed Settings (`FPS LIMIT`, `VSYNC`, `COLORBLIND`) |
 | :---: | :---: |
 | ![Badges Modal](docs/screenshots/badges.png) | ![Tabbed Settings](docs/screenshots/settings.png) |
+
+## What's New in v4.3.1 (Core Logic & Gameplay Fix Pass)
+
+- **City Grid Simulation & AI (`city_sim.gd`, `city_world.gd`):**
+  - Added a `0.92s` hit cooldown to `_on_hit()` (fixes 60 Hz collision spam), fixed dead-center barricade separation (`signf(0) == 0`), spawned barricades perpendicular to the actual approach arm (clear of spawn by ≥ 22 m), and rotated barricade meshes to match `b.axis`.
+  - Replaced diagonal pursuit AI (which cut through corner blocks) with street-grid corridor navigation and corner-block containment.
+  - Added city traffic car-following, earlier red-light braking, barricade and player-ahead stopping, overlap-free recycling outside intersections, dimension-accurate collisions with normal push-apart, and gated near-misses.
+  - Added real failure states for **VIP Escort** (`comfort <= 0`) and **Heavy Haul** (`cargo_hp <= 0`), enforced **Lane Drive** right-lane compliance (`wrong_way` detection + `off_lane_timer >= 2.2s`), cancelled `turn_in_progress` when reversing back out onto the entry arm, stopped wrong turns from counting toward `completed_turns`, expanded red-light checks to all intersections (including **Free Drive**), and allowed blinker activation inside the junction window.
+  - Made **Broken Brake** feature runaway cruise in `D` (shifting to `N` is genuinely needed to slow) with reduced emergency handbrake, added idle fuel burn in `D` (saving fuel in `N`), moved Parking Stage 0/1 bays clear of the crosswalk and stop bar (`z = 20.0 / 22.0`), added Stage 2 right-turn gantry guidance, replaced the always-true `park_hold >= 0.0` 3-star bug with distance/time/violation grading, and added city `honk()`, `park_beep`, `shift_up/down()`, `manual_gear` caps, and smooth `rpm()`.
+- **Highway Simulation & FX (`drive.gd`, `fx.gd`):**
+  - Substituted a reachable coupe when launching **Speed Rush** with `Titan Haul`, prevented wrapped traffic overlaps, stopped AI traffic from swerving blindly into the player, added braking for a stopped player ahead, and collided perpendicular cross-traffic even when stopped in the crosswalk.
+  - Fixed the `fx.gd` yaw sign (`(sin, -cos)`) so tire smoke, skidmarks, and nitro match `player.rotation.y = -yaw` during turns, and split `skid_timer` from `spray_timer`.
+- **Dual-Sim Sync, Badges, HUD & Audio (`main.gd`, `hud.gd`, `motor.gd`):**
+  - Added `sync_career_to_city()` so garage repairs, upgrades, vehicle swaps, weather, difficulty, traffic density, `manual_gear`, and profile resets persist immediately when resuming city missions (fixes repaired HP reverting to damaged values).
+  - Cleared stale highway run fields when entering city modes, fixed **Broken Brake** (`slot 12`) and **Drift King** (`slot 13`) badge unlocking and `daily_mode()` eligibility (`SOLO_SLOTS`), interpolated city `patrol` with beacon updates, and handled city `horn`/`park_beep` audio cues.
+  - Scoped driving hotkeys to active driving (`page == ""`), moved `KEY_1..4` to edge-triggered `_input()`, routed city horn and manual shifts to `city_sim`, moved manual `+`/`−` gear paddles above `PRND` with zero overlap, tightened wheel touch radius (`156 → 128`), updated `speed_panel()` and cockpit `dash()` for `P/R/N/D` and city telemetry, updated `Free Drive` card tags dynamically, skipped non-mission slots `10/11` in `next_mode`, fixed the **2P Duel** `< 0.05s` tie-breaker, and triggered turn-signal relay `sfx_tick` once per rising blink edge.
 
 ## What's New in v4.3.0 (Game Realism Director Pass)
 
@@ -141,7 +158,7 @@ godot --headless -s tests/city.gd
 godot --audio-driver Dummy --resolution 1440x720 -s tests/play.gd -- --test
 ```
 
-Latest verified test totals: **8/8** shaders compiled • **73/73** highway sim checks • **23/23** city grid checks • **112/112** UI checks (**0 failures**).
+Latest verified test totals (v4.3.1): **8/8** shaders compiled • **77/77** highway sim checks • **41/41** city grid checks • **127/127** UI checks (**0 failures**).
 
 ### Android ARM64 Export
 

@@ -19,8 +19,9 @@ var skids := []
 var drops := []
 var motes := []
 var skid_cursor := 0
-# Independent emit timers so Nitro NEVER starves drift smoke or rain spray!
+# Independent emit timers so Nitro NEVER starves drift smoke, skidmarks, or rain spray!
 var smoke_timer := 0.0
+var skid_timer := 0.0
 var spray_timer := 0.0
 var nitro_timer := 0.0
 
@@ -121,6 +122,7 @@ func reset() -> void:
 	for mt in motes:
 		mt.node.visible = false
 	smoke_timer = 0.0
+	skid_timer = 0.0
 	spray_timer = 0.0
 	nitro_timer = 0.0
 
@@ -152,9 +154,11 @@ func burst_sparks(pos: Vector3, strength := 1.0) -> void:
 		_spawn(pos + Vector3(randf_range(-0.6, 0.6), 0.5, randf_range(-0.3, 0.3)), v, Color(0.75, 0.75, 0.78, 0.45), randf_range(0.55, 0.95), 0.72, 2.2, 0.4)
 
 func emit_driving(car_pos: Vector3, yaw: float, speed: float, slip: float, braking: bool, nitro: bool, body_hp: int, rain_amt: float, dt: float, biome_id := 0) -> void:
-	var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
-	var right := Vector3(cos(yaw), 0.0, -sin(yaw))
+	# Match Godot player.rotation.y = -yaw (nose -Z rotates to +sin(yaw), -cos(yaw))
+	var fwd := Vector3(sin(yaw), 0.0, -cos(yaw))
+	var right := Vector3(cos(yaw), 0.0, sin(yaw))
 	smoke_timer += dt
+	skid_timer += dt
 	spray_timer += dt
 	nitro_timer += dt
 	var skid_hit := absf(speed) > 4.5 and (absf(slip) > 0.28 or (braking and absf(speed) > 10.0))
@@ -165,8 +169,8 @@ func emit_driving(car_pos: Vector3, yaw: float, speed: float, slip: float, braki
 			for side in [-1.0, 1.0]:
 				var wp: Vector3 = car_pos - fwd * 1.42 + right * (float(side) * 0.85) + Vector3.UP * 0.18
 				_spawn(wp, Vector3(randf_range(-0.4, 0.4), randf_range(0.45, 1.05), randf_range(-0.4, 0.4)), Color(0.86, 0.86, 0.88, 0.38), 0.58, 0.44, 1.55, 0.5)
-		if spray_timer > 0.045:
-			spray_timer = 0.0
+		if skid_timer > 0.045:
+			skid_timer = 0.0
 			for side in [-1.0, 1.0]:
 				var sp: Vector3 = car_pos - fwd * 1.38 + right * (float(side) * 0.84) + Vector3.UP * 0.028
 				var sk: Dictionary = skids[skid_cursor % MAX_SKIDS]
