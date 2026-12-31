@@ -72,6 +72,8 @@ func create() -> void:
 	city_mat.shader = CityShader
 	city_mat.set_shader_parameter("facade_tex", FacadeTex)
 	city_mat.set_shader_parameter("grain_tex", AsphaltTex)
+	city_mat.set_shader_parameter("grid_pitch", GRID)
+	city_mat.set_shader_parameter("road_half", ROAD_H)
 
 	_bulb_mesh = SphereMesh.new()
 	_bulb_mesh.radius = 0.24
@@ -215,6 +217,7 @@ func apply_biome(biome_id: int) -> void:
 	city_mat.set_shader_parameter("fog_density", float(cfg.fog_density))
 	city_mat.set_shader_parameter("wetness", float(cfg.wetness))
 	city_mat.set_shader_parameter("night_amt", float(cfg.night_amt))
+	city_mat.set_shader_parameter("canyon_amt", 1.0 if biome_id == Drive.BIOME_CANYON else 0.0)
 	for k in tiles.keys():
 		var nd: Node3D = tiles[k].node
 		tiles_root.remove_child(nd)
@@ -390,13 +393,13 @@ func _build_tile(cell: Vector2i) -> Dictionary:
 			g.box(Vector3(tx, 0.30, tz), Vector3(2.3, 0.28, 2.3), Color(0.44, 0.43, 0.41, C_PROP), false)
 			var trunk_c := Color(0.28, 0.20, 0.14, C_PROP)
 			g.pole(Vector3(tx, 0.42, tz), Vector3(tx, 3.1, tz), 0.22, trunk_c, 0.14, 7)
-			var leaf_c := Color(0.14, 0.38, 0.18, C_PROP) if not is_canyon else Color(0.24, 0.40, 0.16, C_PROP)
+			var leaf_c_corner := Color(0.14, 0.38, 0.18, C_PROP) if not is_canyon else Color(0.24, 0.40, 0.16, C_PROP)
 			for lobe in [
 				[Vector3(0.0, 4.30, 0.0), 1.72, 1.56, -0.14],
 				[Vector3(sx * 1.0, 4.05, -sz * 0.45), 1.28, 1.18, -0.06],
 				[Vector3(-sx * 0.88, 4.10, sz * 0.65), 1.22, 1.12, 0.04],
 			]:
-				var lc: Color = leaf_c.lightened(float(lobe[3])) if float(lobe[3]) > 0.0 else leaf_c.darkened(-float(lobe[3]))
+				var lc: Color = leaf_c_corner.lightened(float(lobe[3])) if float(lobe[3]) > 0.0 else leaf_c_corner.darkened(-float(lobe[3]))
 				lc.a = C_PROP
 				var lp: Vector3 = Vector3(tx, 0.0, tz) + lobe[0]
 				var lr: float = float(lobe[1])
@@ -405,13 +408,39 @@ func _build_tile(cell: Vector2i) -> Dictionary:
 				g.pole(lp + Vector3.UP * lh * 0.02, lp + Vector3.UP * lh * 0.44, lr * 0.98, lc, lr * 0.72, 8)
 				g.pole(lp + Vector3.UP * lh * 0.44, lp + Vector3.UP * lh * 0.66, lr * 0.72, lc.lightened(0.08), lr * 0.24, 8)
 
-			# Streetlamps spaced along both arms of the 140m block
+			# Streetlamps spaced along BOTH N-S and E-W arms of the 140m block + mid-block avenue trees & bollards
+			var leaf_c := Color(0.14, 0.38, 0.18, C_PROP) if not is_canyon else Color(0.24, 0.40, 0.16, C_PROP)
+			var mid_hue := float((hval >> 5) % 5 - 2) * 0.025
+			var mid_leaf := Color(clampf(leaf_c.r + mid_hue, 0.05, 0.9), clampf(leaf_c.g + mid_hue * 0.8, 0.08, 0.9), clampf(leaf_c.b, 0.05, 0.9), C_PROP)
+			for mt in [Vector2(sx * (ROAD_H + 3.6), sz * 39.0), Vector2(sx * 39.0, sz * (ROAD_H + 3.6))]:
+				g.box(Vector3(mt.x, 0.28, mt.y), Vector3(2.1, 0.24, 2.1), Color(0.42, 0.41, 0.39, C_PROP), false)
+				g.pole(Vector3(mt.x, 0.38, mt.y), Vector3(mt.x, 2.85, mt.y), 0.19, trunk_c, 0.12, 6)
+				var th_m := 3.9 + float((hval >> 3) % 3) * 0.35
+				for lobe_m in [[Vector3(0.0, th_m, 0.0), 1.55, 1.40, -0.10], [Vector3(sx * 0.72, th_m - 0.2, -sz * 0.42), 1.15, 1.05, 0.04]]:
+					var lcm: Color = mid_leaf.lightened(float(lobe_m[3])) if float(lobe_m[3]) > 0.0 else mid_leaf.darkened(-float(lobe_m[3]))
+					lcm.a = C_PROP
+					var lpm: Vector3 = Vector3(mt.x, 0.0, mt.y) + lobe_m[0]
+					var lrm: float = float(lobe_m[1])
+					var lhm: float = float(lobe_m[2])
+					g.pole(lpm + Vector3.DOWN * lhm * 0.50, lpm + Vector3.UP * lhm * 0.04, lrm * 0.64, lcm.darkened(0.18), lrm * 0.96, 7)
+					g.pole(lpm + Vector3.UP * lhm * 0.04, lpm + Vector3.UP * lhm * 0.46, lrm * 0.96, lcm, lrm * 0.68, 7)
+					g.pole(lpm + Vector3.UP * lhm * 0.46, lpm + Vector3.UP * lhm * 0.66, lrm * 0.68, lcm.lightened(0.08), lrm * 0.22, 7)
+			# Subtle sidewalk curb bollards between lamp posts (grounds bare 60m aprons, safe outside drivable road)
+			var bollard_c := Color(0.20, 0.22, 0.26, C_PROP)
+			for bd_pos in [18.5, 32.5, 45.5]:
+				g.pole(Vector3(sx * (ROAD_H + 1.05), 0.18, sz * bd_pos), Vector3(sx * (ROAD_H + 1.05), 0.96, sz * bd_pos), 0.08, bollard_c, 0.07, 6)
+				g.pole(Vector3(sx * bd_pos, 0.18, sz * (ROAD_H + 1.05)), Vector3(sx * bd_pos, 0.96, sz * (ROAD_H + 1.05)), 0.08, bollard_c, 0.07, 6)
 			for lamp_d in [26.0, 52.0]:
 				var lx: float = sx * (ROAD_H + 1.4)
 				var lz: float = sz * lamp_d
 				g.pole(Vector3(lx, 0.18, lz), Vector3(lx, 6.8, lz), 0.11, Color(0.20, 0.23, 0.28, C_PROP), 0.08, 6)
 				g.pole(Vector3(lx, 6.7, lz), Vector3(lx - sx * 2.4, 6.9, lz), 0.08, Color(0.20, 0.23, 0.28, C_PROP), 0.06, 6)
 				g.box(Vector3(lx - sx * 2.4, 6.82, lz), Vector3(0.75, 0.14, 0.36), Color(1.0, 0.88, 0.62, C_EMIS), false)
+				var ex: float = sx * lamp_d
+				var ez: float = sz * (ROAD_H + 1.4)
+				g.pole(Vector3(ex, 0.18, ez), Vector3(ex, 6.8, ez), 0.11, Color(0.20, 0.23, 0.28, C_PROP), 0.08, 6)
+				g.pole(Vector3(ex, 6.7, ez), Vector3(ex, 6.9, ez - sz * 2.4), 0.08, Color(0.20, 0.23, 0.28, C_PROP), 0.06, 6)
+				g.box(Vector3(ex, 6.82, ez - sz * 2.4), Vector3(0.36, 0.14, 0.75), Color(1.0, 0.88, 0.62, C_EMIS), false)
 			corner_idx += 1
 
 	# 4. Overhead cantilevered traffic-light gantries at 20m intersection perimeter (±11.2m)

@@ -77,10 +77,11 @@ void fragment() {
 	float fog_scale = 1.0;
 
 	if (code < 0.22) {
-		// Deep smoked automotive glass with seam-free mirror environment reflection
-		vec3 refl_g = sample_env(r, 0.28);
-		vec3 tint_glass = vec3(0.006, 0.013, 0.026);
-		col = tint_glass + refl_g * (0.34 + 0.62 * fresnel) + sun_tint * spec_coat * 1.18;
+		// Deep smoked automotive glass with crisp mirror environment reflection & Fresnel depth
+		vec3 refl_g = sample_env(r, 0.18);
+		vec3 tint_glass = vec3(0.005, 0.010, 0.022);
+		float gf = 0.16 + 0.72 * fresnel;
+		col = mix(tint_glass, refl_g * 0.92, gf) + sun_tint * spec_coat * 1.35;
 	} else if (code < 0.38) {
 		// Satin rubber tires / tire sidewalls / forged carbon trim / wheel-well cavity
 		vec3 refl_t = sample_env(r, 2.8);
@@ -107,19 +108,22 @@ void fragment() {
 		base = mix(base, vec3(0.46, 0.48, 0.52), primer * 0.50);
 		base = mix(base, vec3(0.11, 0.10, 0.11), dmg_mark * 0.58);
 
-		// Metallic flop + grounded rocker/bumper lower AO
-		vec3 flop = mix(base * 1.06, mix(base, vec3(0.92, 0.96, 1.0), 0.14), fresnel * 0.44);
-		vec3 amb = mix(vec3(0.28, 0.32, 0.44), vec3(0.15, 0.19, 0.32), night_amt);
-		float ground_ao = smoothstep(0.0, 0.62, obj_pos.y);
-		vec3 diffuse = flop * (amb + sun_tint * sun_dot * 0.80 + hemi * 0.18) * (0.56 + 0.44 * ground_ao);
+		// Metallic flop + grounded rocker/bumper lower AO (energy-conserving clearcoat, zero pastel blowout!)
+		vec3 flop = mix(base * 0.88, base * 1.12, fresnel * 0.55);
+		vec3 amb = mix(vec3(0.20, 0.24, 0.34), vec3(0.12, 0.15, 0.26), night_amt);
+		float ground_ao = smoothstep(0.0, 0.68, obj_pos.y);
+		float dir_shade = 0.32 + 0.68 * sun_dot;
+		vec3 diffuse = flop * (amb + sun_tint * dir_shade * 0.72 + hemi * 0.12) * (0.48 + 0.52 * ground_ao);
 
-		// Roughness-separated base metallic reflection + sharp clearcoat lacquer (soft roof roll-off)
-		float refl_w = mix(0.24, 0.54, clamp(metallic + rain_sheen * 0.18, 0.0, 1.0)) * (1.0 - dmg_mark * 0.72);
-		float sky_roof_damp = 1.0 - max(0.0, n.y) * 0.38;
-		col = diffuse + refl_base * (refl_w * (0.36 + 0.64 * fresnel) * sky_roof_damp) + refl_coat * (0.28 * clearcoat + 0.06 * hemi);
+		// Metals tint their base reflection; clearcoat Fresnel replaces diffuse energy instead of washing it out
+		float refl_w = mix(0.20, 0.44, clamp(metallic + rain_sheen * 0.18, 0.0, 1.0)) * (1.0 - dmg_mark * 0.72);
+		float sky_roof_damp = 1.0 - max(0.0, n.y) * 0.46;
+		vec3 env_metal = refl_base * mix(vec3(1.0), base * 1.25 + vec3(0.12), metallic * 0.65);
+		float coat_f = 0.04 + 0.96 * clearcoat;
+		col = diffuse * (1.0 - coat_f * 0.52) + env_metal * (refl_w * (0.28 + 0.72 * fresnel) * sky_roof_damp) + refl_coat * (0.32 * coat_f);
 		col += base * (flake - 0.5) * 0.045 * metallic * flake_mask;
-		col += sun_tint * (spec_base * 0.28 + spec_coat * (0.90 + rain_sheen * 0.25)) * (0.82 + 0.34 * metallic) * (1.0 - dmg_mark * 0.74) * (0.72 + 0.28 * (1.0 - max(0.0, n.y)));
-		col += mix(sun_tint, vec3(0.56, 0.82, 1.0), night_amt) * om2 * om * 0.16;
+		col += sun_tint * (spec_base * 0.26 + spec_coat * (0.98 + rain_sheen * 0.28)) * (0.82 + 0.34 * metallic) * (1.0 - dmg_mark * 0.74) * (0.68 + 0.32 * (1.0 - max(0.0, n.y)));
+		col += mix(sun_tint, vec3(0.56, 0.82, 1.0), night_amt) * om2 * om * 0.12;
 	} else if (code < 0.70) {
 		col = braking ? vec3(2.8, 0.28, 0.10) : vec3(1.25, 0.032, 0.025) * (0.88 + 0.68 * night_amt);
 		fog_scale = 0.34;

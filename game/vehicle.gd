@@ -98,19 +98,19 @@ static func get_shadow_tex() -> ImageTexture:
 			var nx := (float(x) / float(w - 1) * 2.0 - 1.0)
 			var ny := (float(y) / float(h - 1) * 2.0 - 1.0)
 			# Soft wide chassis ambient occlusion
-			var dist := pow(pow(absf(nx) / 0.88, 3.2) + pow(absf(ny) / 0.90, 3.8), 1.0 / 3.4)
-			var body_ao := clampf(1.0 - smoothstep(0.50, 1.02, dist), 0.0, 1.0)
-			# Tight dark core right under floor pan
-			var core_d := pow(pow(absf(nx) / 0.72, 3.6) + pow(absf(ny) / 0.74, 4.2), 1.0 / 3.8)
-			var core_ao := clampf(1.0 - smoothstep(0.45, 0.96, core_d), 0.0, 1.0)
+			var dist := pow(pow(absf(nx) / 0.92, 3.0) + pow(absf(ny) / 0.92, 3.6), 1.0 / 3.2)
+			var body_ao := clampf(1.0 - smoothstep(0.46, 1.04, dist), 0.0, 1.0)
+			# Tight dark core right under floor pan and bumpers
+			var core_d := pow(pow(absf(nx) / 0.78, 3.6) + pow(absf(ny) / 0.80, 4.2), 1.0 / 3.8)
+			var core_ao := clampf(1.0 - smoothstep(0.48, 0.98, core_d), 0.0, 1.0)
 			# Four crisp tire contact patches (grounds wheels directly onto asphalt!)
 			var tire_ao := 0.0
-			for wx_c in [-0.70, 0.70]:
-				for wy_c in [-0.58, 0.58]:
-					var td := Vector2((nx - wx_c) / 0.16, (ny - wy_c) / 0.14).length()
-					tire_ao = maxf(tire_ao, clampf(1.0 - smoothstep(0.42, 1.15, td), 0.0, 1.0))
-			var alpha := clampf(body_ao * 0.52 + core_ao * 0.44 + tire_ao * 0.58, 0.0, 0.90)
-			img.set_pixel(x, y, Color(0.010, 0.012, 0.024, alpha))
+			for wx_c in [-0.74, 0.74]:
+				for wy_c in [-0.56, 0.56]:
+					var td := Vector2((nx - wx_c) / 0.18, (ny - wy_c) / 0.16).length()
+					tire_ao = maxf(tire_ao, clampf(1.0 - smoothstep(0.38, 1.12, td), 0.0, 1.0))
+			var alpha := clampf(body_ao * 0.58 + core_ao * 0.48 + tire_ao * 0.70, 0.0, 0.94)
+			img.set_pixel(x, y, Color(0.008, 0.010, 0.018, alpha))
 	_shadow_tex = ImageTexture.create_from_image(img)
 	return _shadow_tex
 
