@@ -67,6 +67,13 @@ func run() -> void:
 	check(hud.page == "badges", "profile/24 achievements screen opens")
 	await tap("back")
 	check(hud.page == "title", "returns to title")
+	await tap("routes")
+	await tap("badges")
+	check(hud.page == "badges", "profile opens from missions")
+	await tap("back")
+	check(hud.page == "routes", "profile back returns to missions (not title)")
+	await tap("back")
+	check(hud.page == "title", "missions back returns to title")
 
 	# Play -> wait out 2.4s Dr. Driving STARTING sequence
 	await tap("play")

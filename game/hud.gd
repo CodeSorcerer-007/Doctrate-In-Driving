@@ -1,6 +1,7 @@
 extends Control
 
 const Drive = preload("res://game/drive.gd")
+const DeviceTier = preload("res://game/device_tier.gd")
 const CitySim = preload("res://game/city_sim.gd")
 const DrCars = preload("res://game/dr_cars.gd")
 const DrEconomy = preload("res://game/dr_economy.gd")
@@ -10,14 +11,14 @@ const DrSession = preload("res://game/dr_session.gd")
 const Vehicle = preload("res://game/vehicle.gd")
 
 const MISSION_CATALOG := [
-	["Highway",      "Dr. Driving straight run",    "SUNSET COAST", true],
+	["Highway",      "Dr. Driving straight run",    "CITY GRID",    true],
 	["City Turn",    "4-way junctions & signals",   "CITY GRID",    true],
 	["Lane Drive",   "Lane sub-missions (12×)",     "CITY GRID",    true],
 	["Parking",      "Yellow bay • Shift to P",     "CITY GRID",    true],
 	["Fuel Saver",   "Limited 100 fuel • Coast",    "CANYON GRID",  true],
 	["Speed Rush",   "Fast junction sprint",        "NIGHT GRID",   true],
 	["Time Trial",   "Beat 45s ghost sprint",       "CANYON GRID",  true],
-	["Heavy Haul",   "TRUCK #29 wide turns",        "CANYON GRID",  true],
+	["Heavy Haul",   "Heavy truck wide turns",      "CANYON GRID",  true],
 	["Hot Pursuit",  "Shake patrol on turns",       "NIGHT GRID",   true],
 	["VIP Escort",   "Smooth turns & comfort",      "CITY GRID",    true],
 	["Free Drive",   "Endless 2D city grid",        "CITY GRID",    true],
@@ -47,6 +48,7 @@ var game
 var sim: Drive
 var page := "title"
 var parent_page := "title"
+var page_stack: Array[String] = []
 var previous_result := "result"
 var garage_tab := 0 # 0 Cars (28), 1 Style, 2 Upgrade (6×10), 3 Store & Repair
 var settings_tab := 0 # 0 Display, 1 Controls, 2 Audio, 3 Gameplay
@@ -161,8 +163,13 @@ func release() -> void:
 
 func open(next: String) -> void:
 	var was_garage := page == "garage"
-	if next in ["routes", "garage", "settings", "badges"] and page in ["title", "pause", "result", "handoff", "duel_result"]:
-		parent_page = page
+	if next in ["routes", "garage", "settings", "badges"] and page != next:
+		if page in ["title", "pause", "result", "handoff", "duel_result", "routes", "garage", "settings", "badges"]:
+			if page_stack.is_empty() or page_stack[page_stack.size() - 1] != page:
+				page_stack.append(page)
+			parent_page = page
+	elif next in ["title", ""]:
+		page_stack.clear()
 	release()
 	page = next
 	if page in ["handoff", "duel_result", "result"]:
@@ -192,7 +199,27 @@ func back() -> void:
 				game.start_countdown(1.55)
 		"result", "handoff", "duel_result": open("routes")
 		"garage", "settings", "routes", "badges":
-			open(parent_page if parent_page != page else ("title" if not game.city_sim.started else "pause"))
+			var target := ""
+			while not page_stack.is_empty():
+				var popped: String = page_stack.pop_back()
+				if popped != page:
+					target = popped
+					break
+			if target.is_empty():
+				target = parent_page if parent_page != page else ("title" if not game.city_sim.started else "pause")
+			var was_g := (page == "garage")
+			release()
+			page = target
+			if page != "settings":
+				confirm_reset = false
+			actions.clear()
+			sliders.clear()
+			layout()
+			if was_g or page == "garage":
+				game.apply_showroom_env()
+				game.rebuild_player_mesh()
+			game.save_profile()
+			queue_redraw()
 		_: open("pause" if game.city_sim.result.is_empty() else previous_result)
 
 func tell(message: String) -> void:
@@ -345,13 +372,9 @@ func act(id: String) -> void:
 				else:
 					tell("NEED %d COIN" % int(rc_res["cost"]))
 		"quality":
-			game.set_quality((game.quality + 1) % 3)
-			game.save_profile()
+			game.cycle_quality()
 		"fps_cap":
-			var ci: int = int(game.FPS_CAPS.find(game.fps_cap))
-			game.fps_cap = int(game.FPS_CAPS[(ci + 1) % game.FPS_CAPS.size()])
-			game.apply_display_pacing()
-			game.save_profile()
+			game.cycle_fps_cap()
 		"vsync":
 			game.vsync_enabled = not game.vsync_enabled
 			game.apply_display_pacing()
@@ -403,6 +426,11 @@ func act(id: String) -> void:
 		"manual_gear":
 			sim.manual_gear = not sim.manual_gear
 			game.sync_career_to_city()
+			game.save_profile()
+		"park_stage":
+			sim.park_stage = (sim.park_stage + 1) % 3
+			game.city_sim.park_stage = sim.park_stage
+			tell("PARKING: " + ["PULL-IN", "REVERSE IN [R]", "PARALLEL"][sim.park_stage])
 			game.save_profile()
 		"difficulty":
 			sim.difficulty = (sim.difficulty + 1) % 3
@@ -794,7 +822,8 @@ func driving() -> void:
 	if cs.mode == CitySim.M_PARK:
 		var d_p: float = Vector2(cs.wx, cs.wz).distance_to(cs.park_pos)
 		remaining = _format_dist(int(d_p), 99999) if cs.parking_active else remaining
-		sub = "Change gear to P!" if cs.in_parking_lot else ("Park at the yellow zone" if cs.parking_active else "Follow turns to lot")
+		var p_hint: String = ["Pull-in", "Reverse into bay", "Tight parallel"][clampi(cs.park_stage, 0, 2)]
+		sub = "Change gear to P!" if cs.in_parking_lot else (("Bay: %s" % p_hint) if cs.parking_active else ("Follow turns • %s" % p_hint))
 	elif cs.mode == CitySim.M_DRIFT:
 		remaining = "%d / 40 m" % roundi(cs.drift_total)
 		prog = clampf(cs.drift_total / 40.0, 0.04, 1.0)
@@ -814,7 +843,7 @@ func driving() -> void:
 	elif cs.mode == CitySim.M_VIP:
 		sub = "Comfort %d%% • Smooth turns" % int(cs.comfort)
 	elif cs.mode == CitySim.M_HEAVY:
-		sub = "TRUCK #29 • Wide turns"
+		sub = "Cargo %d%% • Wide turns" % int(cs.cargo_hp)
 	elif cs.mode == CitySim.M_PURSUIT:
 		sub = "Patrol %d m • Shake them!" % int(cs.police_gap)
 	elif cs.mode == CitySim.M_TIME_TRIAL:
@@ -863,7 +892,8 @@ func driving() -> void:
 		panel(gb, GLASS, 12, CYAN, true)
 		label("%d %s %s" % [absi(gap_m), gap_u, gap_side], gb.get_center().x, gb.position.y + 21, 14, CYAN, true, 0.5)
 
-	# Mirrors (Dr. Driving driver's-seat toggles B/Z/X + auto-open in Reverse!)
+	# Mirrors (touch-friendly labels on mobile; keyboard hints on desktop!)
+	var is_mob := OS.has_feature("mobile")
 	var in_rev: bool = (cs.gear_mode == CitySim.GEAR_R)
 	var show_back: bool = (game.cam_mode != 1) or in_rev or sess.mirror_back
 	var show_left: bool = (game.cam_mode == 1) and (in_rev or sess.mirror_left)
@@ -877,9 +907,9 @@ func driving() -> void:
 		var mt := Rect2(w * 0.5 - 56, 20, 112, 24)
 		actions["mirror_b"] = mt
 		panel(mt, GLASS, 10, RIM)
-		label("REAR [B]", mt.get_center().x, mt.position.y + 17, 11, MUTED, true, 0.5)
+		label("REAR" if is_mob else "REAR [B]", mt.get_center().x, mt.position.y + 17, 11, MUTED, true, 0.5)
 	if game.cam_mode == 1:
-		for pair in [[-1, show_left, "mirror_l", "L [Z]", 0.72], [1, show_right, "mirror_r", "R [X]", 0.0]]:
+		for pair in [[-1, show_left, "mirror_l", "L" if is_mob else "L [Z]", 0.72], [1, show_right, "mirror_r", "R" if is_mob else "R [X]", 0.0]]:
 			var k: int = int(pair[0])
 			var wx := 28.0 if k < 0 else w - 188.0
 			var wing := Rect2(wx, h * 0.61 - 122, 160, 78)
@@ -895,21 +925,22 @@ func driving() -> void:
 				panel(tab_m, GLASS, 10, RIM)
 				label(str(pair[3]), tab_m.get_center().x, tab_m.position.y + 17, 10, MUTED, true, 0.5)
 
-	# Dr. Driving top-center Turn Navigator
+	# Non-overlapping dynamic top-center stack: Mirror -> Turn Navigator -> Lane 1/2/3 Bar
+	var top_stack_y := 98.0 if show_back else (52.0 if game.cam_mode == 1 else 22.0)
 	var dist_txt: String = cs.nav_distance_text(yard)
 	var ahead_dir: int = cs.rel_dir_next
 	if not cs.parking_active and ahead_dir > 0 and not dist_txt.is_empty() and dw.g_dx < 90.0 and dw.g_dy < 90.0 and (dw.g_cx + dw.g_cy) > 20.0:
-		var nav_y := 102.0 if show_back else 52.0
-		var tb := Rect2(w * 0.5 - 118, nav_y, 236, 48)
+		var tb := Rect2(w * 0.5 - 118, top_stack_y, 236, 48)
 		var nav_lbl := "↱ RIGHT" if ahead_dir == 1 else ("↺ U-TURN" if ahead_dir == 2 else "↰ LEFT")
 		var sig_ok: bool = (ahead_dir == 1 and cs.signal_dir > 0) or (ahead_dir == 3 and cs.signal_dir < 0) or (ahead_dir == 2 and cs.signal_dir != 0)
 		panel(tb, Color(INK.r, INK.g, INK.b, 0.90), 14, accent if sig_ok else AMBER, true)
 		label("%s   %s" % [nav_lbl, dist_txt], tb.get_center().x, tb.position.y + 25, 21, accent if sig_ok else AMBER, true, 0.5)
-		label("BLINKER ON ✓" if sig_ok else ("USE Q/E BLINKER"), tb.get_center().x, tb.position.y + 42, 10, accent if sig_ok else MUTED, true, 0.5)
+		label("BLINKER ON ✓" if sig_ok else ("SIGNAL TO TURN" if is_mob else "USE Q/E BLINKER"), tb.get_center().x, tb.position.y + 42, 10, accent if sig_ok else MUTED, true, 0.5)
+		top_stack_y += 56.0
 
 	# Lane Sub-Mission 3-lane bar (flipped for RHD like Dr. Driving)
 	if cs.sub_mission_lane >= 0 and not cs.parking_active:
-		var lb_box := Rect2(w * 0.5 - 92, 158 if show_back else 108, 184, 30)
+		var lb_box := Rect2(w * 0.5 - 92, top_stack_y, 184, 30)
 		panel(lb_box, GLASS, 10, CYAN, true)
 		var active_l: int = cs.sub_mission_lane
 		var disp_l: int = (2 - active_l) if ds.right_driver else active_l
@@ -959,10 +990,11 @@ func driving() -> void:
 			draw_circle(Vector2(stack_x, cy_c - 1.5), 7.5, AMBER, true, -1, true)
 		label("+%d" % cs.coins_acquired, stack_x, base_y - float(draw_n) * 6.0 - 12.0, 12, AMBER, true, 0.5)
 
-	# FPS readout
+	# FPS readout tucked cleanly below CITY GPS minimap (zero top-center overlap!)
 	if game.show_fps:
-		panel(Rect2(w * 0.5 - 78, h - 116 if cs.parking_active else 96, 156, 22), Color(INK.r, INK.g, INK.b, 0.80), 11, RIM)
-		label("%d FPS • %.1fms" % [roundi(game.fps_smooth), game.frame_ms_smooth], w * 0.5, (h - 101 if cs.parking_active else 112), 11, accent, true, 0.5)
+		var fps_r := Rect2(w - PAD - 144, 256, 144, 22)
+		panel(fps_r, Color(INK.r, INK.g, INK.b, 0.84), 10, RIM)
+		label("%d FPS • %.1fms" % [roundi(game.fps_smooth), game.frame_ms_smooth], fps_r.get_center().x, fps_r.position.y + 15, 11, accent, true, 0.5)
 
 	# Top-right circular buttons
 	for pair in [["pause", 0], ["camera", 1], ["lights", 2]]:
@@ -1027,7 +1059,11 @@ func driving() -> void:
 		if active or (j == 0 and cs.in_parking_lot):
 			panel(g_rect, _ca(hi), 11)
 		label(labels_prnd[j], g_rect.get_center().x, g_rect.get_center().y + 7, 19, _ca(INK if (active or (j == 0 and cs.in_parking_lot)) else (Color("64748b") if gear_locked else MUTED)), true, 0.5)
-	actions["shift"] = p_box
+	# Compact Manual Gear +/- pills when Manual Gear is enabled and in Drive
+	if sim.manual_gear and cs.gear_mode == CitySim.GEAR_D:
+		var mx := p_box.end.x + 8.0 if lh else p_box.position.x - 48.0
+		button("gear_up", Rect2(mx, p_box.position.y + 20, 40, 52), "+", false, 22)
+		button("gear_down", Rect2(mx, p_box.position.y + 84, 40, 52), "−", false, 22)
 
 	if game.cam_mode != 1:
 		speed_panel()
@@ -1167,23 +1203,28 @@ func tilt_badge() -> void:
 	draw_circle(Vector2(mid + game.city_sim.steering * 72.0, b.position.y + 42), 9, _ca(accent), true, -1, true)
 
 func pedal(rect: Rect2, held: bool, throttle: bool) -> void:
+	var dead_brake: bool = (not throttle) and game != null and game.city_sim != null and game.city_sim.brake_failed
 	var center := rect.get_center() + Vector2(0, 5 if held else 0)
 	draw_set_transform(center, 0.10 if throttle else -0.08)
 	var sz := Vector2(86, 166) if throttle else Vector2(92, 108)
 	var box := Rect2(-sz * 0.5, sz)
-	var metal := _cb(LIME) if throttle else Color("ccd3d8")
+	var metal := _cb(LIME) if throttle else (Color("3b1d20") if dead_brake else Color("ccd3d8"))
 	if held:
 		metal = WHITE if throttle else _cb(ALERT)
-	panel(box.grow(6), _ca(Color("080c12ca")), 22, _ca(RIM))
+	panel(box.grow(6), _ca(Color("080c12ca")), 22, _ca(_cb(ALERT) if dead_brake else RIM))
 	panel(box, _ca(metal.darkened(0.45)), 16)
 	box.size.y -= 5 if not held else 1
-	panel(box, _ca(metal), 16, _ca(Color("ffffff8a")))
+	panel(box, _ca(metal), 16, _ca(_cb(ALERT) if dead_brake else Color("ffffff8a")))
 	if throttle:
 		for i in 4:
 			panel(Rect2(-26 + i * 15, -36, 7, 94), _ca(INK), 3)
 		for j in 2:
 			for k in [-1, 1]:
 				line(Vector2(0, -62 + j * 10), Vector2(11 * k, -55 + j * 10), _ca(INK), 3)
+	elif dead_brake:
+		line(Vector2(-24, -26), Vector2(24, 22), _ca(_cb(ALERT)), 6.0)
+		line(Vector2(24, -26), Vector2(-24, 22), _ca(_cb(ALERT)), 6.0)
+		label("OUT", 0, 44, 13, _ca(_cb(ALERT)), true, 0.5)
 	else:
 		for i in 5:
 			panel(Rect2(-33, -34 + i * 14, 66, 7), _ca(INK), 3)
@@ -1231,23 +1272,26 @@ func dash() -> void:
 			var dx := d.x * w
 			var dy := fmod(d.y * y + game.time_sec * (75.0 + d.z * 95.0 + absf(cs.speed) * 2.4), y)
 			line(Vector2(dx, dy), Vector2(dx - 2.5, dy + 14.0 + d.z * 12.0), Color(0.84, 0.92, 1.0, 0.24 * ra), 1.4)
-		var sweep := sin(game.time_sec * 4.4) * 0.52 + 0.36
-		for pivot_x in [w * 0.28, w * 0.62]:
-			var pv := Vector2(pivot_x, y - 4.0)
-			var ang := -PI * 0.5 + sweep * 0.85
-			var tip := pv + Vector2(cos(ang), sin(ang)) * (y * 0.50)
-			line(pv, tip, Color("0d1218"), 6.0)
-			line(pv, tip, Color("64748b"), 1.6)
+		var sweep := 0.5 - 0.5 * cos(game.time_sec * 3.8)
+		for pivot_x in [w * 0.27, w * 0.63]:
+			var pv := Vector2(pivot_x, y + 6.0)
+			var ang := lerpf(-0.22, -1.62, sweep)
+			var dir_w := Vector2(cos(ang), sin(ang))
+			var arm_end := pv + dir_w * (y * 0.28)
+			var blade_a := pv + dir_w * (y * 0.14)
+			var blade_b := pv + dir_w * (y * 0.54)
+			line(pv, arm_end, Color("0b1016"), 5.5)
+			line(blade_a, blade_b, Color("111827"), 7.0)
+			line(blade_a, blade_b, Color("475569"), 1.6)
 
 	for k in [-1, 1]:
 		var edge: float = mid + k * mid
 		poly([Vector2(edge, 0), Vector2(edge - k * 84, 0), Vector2(edge - k * 16, y), Vector2(edge, y)], INK)
 		line(Vector2(edge - k * 84, 0), Vector2(edge - k * 16, y), Color("4f5866"), 7)
 
-	var hood_col: Color = Vehicle.PALETTE[clampi(game.paint, 0, Vehicle.PALETTE.size() - 1)]
-	poly([Vector2(0, y), Vector2(w * 0.22, y - (14 if is_truck else 36)), Vector2(w * 0.78, y - (14 if is_truck else 36)), Vector2(w, y), Vector2(w, h), Vector2(0, h)], hood_col)
-	panel(Rect2(-12, y - 14, w + 24, h), dash_col, 42, SPECULAR)
-	panel(Rect2(-12, y + 14, w + 24, h), Color("12161c"), 32)
+	# Sleek minimal dark cowl rim instead of flat 2D solid-color polygon hood
+	panel(Rect2(-12, y - 16, w + 24, h), Color("0d1117"), 38, Color("334155"))
+	panel(Rect2(-12, y + 12, w + 24, h), Color("11151b"), 30)
 	var bw := 580.0
 	panel(Rect2(mid - bw * 0.5, y - 40, bw, 260), Color("3c434d"), 78)
 	panel(Rect2(mid - bw * 0.5 + 8, y - 32, bw - 16, 250), INK, 72)
@@ -1368,7 +1412,7 @@ func menu() -> void:
 		var pan_w := minf(w - 44.0, 1140.0)
 		var pan := Rect2(x - pan_w * 0.5, h - 278, pan_w, 256)
 		panel(pan, GLASS, 22, RIM, true)
-		var tabs := ["CARS (28)", "STYLE", "UPGRADE (6)", "STORE"]
+		var tabs := ["CARS (28)", "STYLE", "UPGRADE (6)", "EXCHANGE"]
 		var tw := (pan_w - 40.0) / 4.0
 		for i in 4:
 			button("gtab" + str(i), Rect2(pan.position.x + 14 + i * (tw + 4), pan.position.y + 12, tw, 42), tabs[i], garage_tab == i, 17)
@@ -1402,7 +1446,7 @@ func menu() -> void:
 
 			if owned_car:
 				button("select_car", Rect2(mid_box.position.x + 18, mid_box.end.y - 50, 152, 38), "EQUIPPED" if cs.car_id == gc else "SELECT", cs.car_id != gc, 16)
-				button("repair_car", Rect2(mid_box.position.x + 180, mid_box.end.y - 50, 166, 38), "OK" if r_cost == 0 else "REPAIR %d CR" % r_cost, r_cost > 0, 14)
+				button("repair_car", Rect2(mid_box.position.x + 180, mid_box.end.y - 50, 166, 38), "100%" if r_cost == 0 else "REPAIR %d CR" % r_cost, r_cost > 0, 14)
 			elif gc < DrCars.PURCHASABLE_CARS:
 				button("buy_car", Rect2(mid_box.position.x + 18, mid_box.end.y - 50, 220, 38), "BUY (%s)" % status_txt, true, 16)
 			else:
@@ -1454,7 +1498,7 @@ func menu() -> void:
 				var btn_txt := "LOCKED" if cost_u < 0 else ("MAX" if maxed else "%d COIN" % cost_u)
 				button("upg_" + str(ab), Rect2(ub.position.x + 10, ub.end.y - 50, uw - 20, 40), btn_txt, (cost_u > 0 and not maxed and lv <= ds.driver_level), 15)
 		else:
-			label("GOLD → COIN EXCHANGE & CAR SERVICE", pan.get_center().x, cy + 12, 12, AMBER, true, 0.5)
+			label("GOLD → COIN EXCHANGE  •  EARN GOLD: 3★ CLEARS, DAILY DRIVE, 2P DUEL WINS", pan.get_center().x, cy + 12, 11, AMBER, true, 0.5)
 			var sw := (pan_w - 58.0) / 4.0
 			for ei in 3:
 				var pair: Array = DrEconomy.EXCHANGE_RATES[ei]
@@ -1469,7 +1513,7 @@ func menu() -> void:
 			panel(rb_card, PANEL, 14, CYAN if r_cost_s > 0 else RIM, true)
 			label("REPAIR %s" % str(info["name"]), rb_card.get_center().x, rb_card.position.y + 38, 17, WHITE, true, 0.5)
 			label("Condition %d%%" % int((10000 - dmg_c) / 100), rb_card.get_center().x, rb_card.position.y + 64, 14, accent if dmg_c < 1000 else alert_c, true, 0.5)
-			button("repair_car", Rect2(rb_card.position.x + 14, rb_card.end.y - 52, sw - 28, 42), "OK" if r_cost_s == 0 else "%d COIN" % r_cost_s, r_cost_s > 0, 16)
+			button("repair_car", Rect2(rb_card.position.x + 14, rb_card.end.y - 52, sw - 28, 42), "100%" if r_cost_s == 0 else "%d COIN" % r_cost_s, r_cost_s > 0, 16)
 		return
 
 	draw_rect(Rect2(0, 0, w, h), Color("050a12bc"))
@@ -1495,7 +1539,8 @@ func menu() -> void:
 			actions["route" + str(i)] = box
 			panel(box, Color("20343a") if selected else PANEL, 14, accent if selected else CYAN, true)
 			label("%02d" % (i + 1), box.position.x + 10, box.position.y + 25, 14, CYAN, true)
-			label(str(row[2]), box.end.x - 10, box.position.y + 24, 9, AMBER, true, 1.0)
+			var card_tag: String = str(Drive.BIOMES[game.free_biome].name).split(" ")[0].to_upper() if i == 10 else str(row[2])
+			label(card_tag, box.end.x - 10, box.position.y + 24, 9, AMBER, true, 1.0)
 			label(str(row[0]).to_upper(), box.position.x + 10, box.position.y + 60, 16, WHITE, true)
 			label(str(row[1]), box.position.x + 10, box.position.y + 84, 10, MUTED)
 			var dmi: int = CitySim.dr_mission_for_slot(i)
@@ -1513,9 +1558,10 @@ func menu() -> void:
 				label("%.1fs" % float(game.best[i]), box.end.x - 10, box.end.y - 20, 12, WHITE, true, 1.0)
 
 		var sy := y + mh * 0.5 - 78
-		button("difficulty", Rect2(x - mw * 0.5 + 30, sy, 180, 44), "DIFF: " + ["ROOKIE", "PRO", "MASTER"][sim.difficulty], false, 13)
-		button("weather", Rect2(x - mw * 0.5 + 220, sy, 166, 44), "WX: " + ["CLEAR", "RAIN"][sim.weather], sim.weather == 1, 13)
-		button("free_biome", Rect2(x - mw * 0.5 + 396, sy, 234, 44), "FREE: " + Drive.BIOMES[game.free_biome].name.to_upper(), false, 12)
+		button("difficulty", Rect2(x - mw * 0.5 + 30, sy, 162, 44), "DIFF: " + ["ROOKIE", "PRO", "MASTER"][sim.difficulty], false, 13)
+		button("weather", Rect2(x - mw * 0.5 + 200, sy, 146, 44), "WX: " + ["CLEAR", "RAIN"][sim.weather], sim.weather == 1, 13)
+		button("park_stage", Rect2(x - mw * 0.5 + 354, sy, 164, 44), "BAY: " + ["PULL-IN", "REVERSE", "PARALLEL"][clampi(sim.park_stage, 0, 2)], false, 12)
+		button("free_biome", Rect2(x - mw * 0.5 + 526, sy, 224, 44), "FREE: " + Drive.BIOMES[game.free_biome].name.to_upper(), false, 12)
 		button("garage", Rect2(x + mw * 0.5 - 230, sy, 200, 44), "CAR: %s" % str(DrCars.car(cs.car_id)["name"]), true, 14)
 
 	elif page == "badges":
@@ -1539,7 +1585,7 @@ func menu() -> void:
 		if ds.travel_second > 0:
 			avg_s_txt = "%d mph" % int((float(ds.travel_distance) * 2.236936) / float(ds.travel_second)) if ds.show_yard else "%d km/h" % int((float(ds.travel_distance) * 3.6) / float(ds.travel_second))
 		label("LV %d  (%.1f%% XP)" % [lvl + 1, xp_pct], sb_p.position.x + 18, sb_p.position.y + 28, 17, accent, true)
-		label("RATING %d  (%s)" % [ds.rating + 10000, RATING_CLASS_NAMES[cls_r]], sb_p.position.x + 228, sb_p.position.y + 28, 17, AMBER, true)
+		label("RATING %d  (%s)" % [ds.rating, RATING_CLASS_NAMES[cls_r]], sb_p.position.x + 228, sb_p.position.y + 28, 17, AMBER, true)
 		label("CLEARS %d  •  W/L %d/%d  •  ACCIDENTS %d" % [ds.missions_clear_count, ds.win, ds.lose, ds.accident_no], sb_p.position.x + 510, sb_p.position.y + 28, 14, WHITE, true)
 		label("TRAVEL %s  •  DRIFT %s  •  PERFECT %d  •  SUB %d  •  MAX %s  •  AVG %s" % [_format_dist(ds.travel_distance, 10000), _format_dist(ds.drift_distance, 1000), ds.perfect_turn, ds.sub_mission, max_s_txt, avg_s_txt], sb_p.position.x + 18, sb_p.position.y + 56, 13, MUTED)
 
@@ -1580,9 +1626,9 @@ func menu() -> void:
 			button("sound_toggle", Rect2(x + 8, y - 148, 360, 40), "SFX: " + ("OFF" if ds.sound_disabled else "ON"), not ds.sound_disabled, 16)
 			var a_rows := [
 				["master", "MASTER AUDIO", game.sound.master_vol],
-				["music", "SYNTHWAVE MUSIC", game.sound.music_vol],
-				["engine", "ENGINE AUDIO", game.sound.engine_vol],
-				["sfx", "SFX & SIRENS", game.sound.sfx_vol],
+				["music", "MUSIC (OPTIONAL)", game.sound.music_vol],
+				["engine", "REAL EXHAUST & ENGINE", game.sound.engine_vol],
+				["sfx", "CRASH, HORN & SIRENS", game.sound.sfx_vol],
 				["ambience", "RAIN & WIND", game.sound.ambience_vol],
 				["ui", "UI CLICKS", game.sound.ui_vol],
 			]
@@ -1597,10 +1643,16 @@ func menu() -> void:
 			var rows := []
 			match settings_tab:
 				0:
-					var q_labels := ["LOW  (0.72×)", "MEDIUM  (0.82×)", "HIGH  (0.90×)"] if OS.has_feature("mobile") else ["LOW  (0.80×)", "MEDIUM  (0.88×)", "HIGH  (NATIVE MSAA)"]
+					var q_prof: Dictionary = DeviceTier.profile(game.quality, OS.has_feature("mobile"))
+					var q_tag := str(q_prof["label"])
+					if game.max_quality < 3:
+						q_tag += "  [MAX %s]" % DeviceTier.TIER_NAMES[game.max_quality]
+					var fps_max_lbl: String = str(game.fps_cap_label())
+					if game.allowed_fps.size() <= 2:
+						fps_max_lbl += "  [LOCKED]"
 					rows = [
-						["quality", "GRAPHICS", q_labels[game.quality]],
-						["fps_cap", "FPS LIMIT", game.fps_cap_label()],
+						["quality", "GRAPHICS", q_tag],
+						["fps_cap", "FPS LIMIT", fps_max_lbl],
 						["vsync", "VSYNC", "ON  (TEAR-FREE)" if game.vsync_enabled else "OFF  (UNCAPPED)"],
 						["weather", "WEATHER", ["CLEAR SKY", "DYNAMIC RAIN"][sim.weather]],
 						["show_fps", "FPS COUNTER", "ON" if game.show_fps else "OFF"],
@@ -1614,6 +1666,8 @@ func menu() -> void:
 						["right_driver", "DRIVER SIDE", "RIGHT-HAND (RHD)" if ds.right_driver else "LEFT-HAND (LHD)"],
 						["show_yard", "UNITS", "MILE / YARD" if ds.show_yard else "KM / METER"],
 						["gui_size", "GUI SIZE", ["LARGE", "MEDIUM", "SMALL"][clampi(ds.gui_size, 0, 2)]],
+						["manual_gear", "GEARBOX", "MANUAL  (1–6)" if sim.manual_gear else "AUTO"],
+						["control_opacity", "HUD OPACITY", "%d%%" % roundi(float(game.control_opacity) * 100.0)],
 					]
 				_:
 					rows = [
@@ -1624,17 +1678,19 @@ func menu() -> void:
 						["reduce_flash", "REDUCE FLASH", "ON" if game.reduce_flash else "OFF"],
 						["colorblind", "COLORBLIND MODE", ["OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"][clampi(game.colorblind, 0, 3)]],
 					]
+			var row_h := 43.0 if rows.size() > 6 else 54.0
+			var btn_h := 36.0 if rows.size() > 6 else 42.0
 			for i in rows.size():
 				var r: Array = rows[i]
-				var ry := y - 140 + i * 54
-				label(r[1], x - 368, ry + 26, 16, MUTED, true)
-				button(r[0], Rect2(x - 10, ry, 378, 42), r[2], false, 15)
+				var ry := y - 140 + i * row_h
+				label(r[1], x - 368, ry + (23 if rows.size() > 6 else 26), 15 if rows.size() > 6 else 16, MUTED, true)
+				button(r[0], Rect2(x - 10, ry, 378, btn_h), r[2], false, 14 if rows.size() > 6 else 15)
 
 		button("reset_profile", Rect2(x - 368, y + 224, 290, 44), "CONFIRM RESET?" if confirm_reset else "RESET PROGRESS", false, 17, confirm_reset)
 		if game.control_mode == 2 and settings_tab != 2:
 			button("calibrate_tilt", Rect2(x + 30, y + 224, 338, 44), "CALIBRATE TILT", true, 17)
 		elif settings_tab != 2:
-			label("%s  •  ~%d FPS  •  OFFLINE" % [_device_tag(), roundi(game.fps_smooth)], x + 368, y + 252, 14, accent, true, 1.0)
+			label("%s  •  ~%d FPS" % [game.device_tier_summary(), roundi(game.fps_smooth)], x + 368, y + 252, 12, accent, true, 1.0)
 
 	elif page in ["handoff", "duel_result"]:
 		var swap := page == "handoff"
@@ -1648,6 +1704,8 @@ func menu() -> void:
 		label("Driver 1   %.2f s  (%d hits)" % [game.first_time, game.first_collisions], x, y - 32, 21, MUTED, false, 0.5)
 		if not swap:
 			label("Driver 2   %.2f s  (%d hits)" % [cs.elapsed, cs.collisions], x, y + 4, 21, MUTED, false, 0.5)
+			if game.last_gold_bonus > 0:
+				label("+%d GOLD  •  RATING %d" % [game.last_gold_bonus, ds.rating], x, y + 28, 13, AMBER, true, 0.5)
 		else:
 			label("Race P1's holographic ghost!", x, y + 4, 16, accent, true, 0.5)
 		button("handoff" if swap else "again", Rect2(x - 240, y + 42, 480, 58), "START RUN 2" if swap else "REMATCH", true, 23)
@@ -1683,8 +1741,13 @@ func menu() -> void:
 			label(str(rr[0]), r_box.position.x + 14, r_box.position.y + 20, 15, MUTED, true)
 			label(str(rr[1]), r_box.end.x - 14, r_box.position.y + 20, 15, rr[2], true, 1.0)
 
-		if game.last_daily_bonus > 0:
-			label("+%d DAILY BONUS!" % game.last_daily_bonus, x, y + 32, 14, AMBER, true, 0.5)
+		if game.last_daily_bonus > 0 or game.last_gold_bonus > 0:
+			var b_parts: Array[String] = []
+			if game.last_daily_bonus > 0:
+				b_parts.append("+%d CR DAILY" % game.last_daily_bonus)
+			if game.last_gold_bonus > 0:
+				b_parts.append("+%d G" % game.last_gold_bonus)
+			label("  •  ".join(b_parts), x, y + 32, 14, AMBER, true, 0.5)
 		elif cs.new_badges.size() > 0:
 			label("NEW ACHIEVEMENT UNLOCKED (+%d)" % cs.new_badges.size(), x, y + 32, 14, AMBER, true, 0.5)
 
@@ -1713,5 +1776,5 @@ func menu() -> void:
 		button("garage", Rect2(x + 8, y - 8, 228, 56), "GARAGE", false, 20)
 		button("settings", Rect2(x - 236, y + 62, 228, 56), "SETTINGS", false, 20)
 		button("again", Rect2(x + 8, y + 62, 228, 56), "RESTART", false, 20)
-		button("quality", Rect2(x - 236, y + 132, 472, 52), "GRAPHICS  /  " + ["LOW", "MEDIUM", "HIGH"][game.quality], false, 19)
+		button("quality", Rect2(x - 236, y + 132, 472, 52), "GRAPHICS  /  " + DeviceTier.TIER_NAMES[clampi(game.quality, 0, 3)] + ("  [MAX]" if game.max_quality == 0 else ""), false, 19)
 		button("title", Rect2(x - 236, y + 196, 472, 48), "MAIN MENU", false, 18)

@@ -1,5 +1,7 @@
 .godot/
 build/
+raw_assets/
+addons/
 brag-output/composition/
 docs/**/*.import
 brag-output/*.import

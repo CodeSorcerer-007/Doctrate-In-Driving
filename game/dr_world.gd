@@ -189,6 +189,13 @@ var car_mode: int = 0
 var online: bool = false
 var endless: bool = false # Doctrate extra: Free Drive (no finish checkpoint)
 var disable_accidents: bool = false # optional test/assist hook
+var difficulty: int = 1 # 0 Rookie, 1 Pro (exact Dr. Driving), 2 Master
+var traffic_density: int = 1 # 0 Light, 1 Normal (exact Dr. Driving), 2 Heavy
+var weather_wet: bool = false # slight wet-road grip loss when raining
+var manual_gear_enabled: bool = false
+var manual_gear_sel: int = 1 # 1..6 when manual_gear_enabled
+var park_stage: int = 0 # 0 Pull-in, 1 Reverse [R], 2 Tight parallel
+var park_reversed: bool = false
 var rng: DrRandom
 var info_cur: DrMission.MissionInfo
 var info_online: DrMission.MissionInfo
@@ -378,6 +385,7 @@ func prepare_race(save: DrSave) -> void:
 	professor["active"] = false
 	driver["active"] = false
 	in_parking_lot = false
+	park_reversed = false
 	_prepared_for_next = false
 	_flipped_last_barricades = false
 	blocks_passed = 0
@@ -417,8 +425,9 @@ func prepare_race(save: DrSave) -> void:
 	var up: Array = save.upgrade[c]
 	engine_power = (float(ab[0] + up[0]) * f3 * 0.029) + 2.9
 	brake_power = (float(ab[1] + up[1]) * f3 * 0.08) + 7.0
-	tire_power = (float(ab[2] + up[2]) * f3 * 0.12) + 15.5
-	fuel_consume = 60.0 / ((float(ab[3] + up[3]) * f3) + 20.0)
+	tire_power = ((float(ab[2] + up[2]) * f3 * 0.12) + 15.5) * (0.90 if weather_wet else 1.0)
+	var diff_fuel: float = [0.82, 1.0, 1.18][clampi(difficulty, 0, 2)]
+	fuel_consume = (60.0 / ((float(ab[3] + up[3]) * f3) + 20.0)) * diff_fuel
 	comfort_consume = 170.0 / ((float(ab[4] + up[4]) * f3) + 40.0)
 
 	if mission == DrMission.VIP or mission == DrMission.FUEL or mission == DrMission.BROKEN_BRAKE:
@@ -653,16 +662,20 @@ func pass_check_point() -> bool:
 		return false
 	in_parking_lot = false
 	var pc: Vector2 = parking["rect"]["c"]
-	if absf(pc.x - player.cx) > 0.8 or absf(pc.y - player.cy) > 0.8:
+	var tol_pos: float = 0.55 if park_stage == 2 else 0.8
+	if absf(pc.x - player.cx) > tol_pos or absf(pc.y - player.cy) > tol_pos:
 		return false
 	var a_v: float = player.angle
-	if curr_dir.x == 0 and ((a_v > 80.0 and a_v < 100.0) or (a_v > 260.0 and a_v < 280.0)):
+	var tol_a: float = 4.0 if park_stage == 2 else 8.0
+	if curr_dir.x == 0 and ((a_v > 90.0 - tol_a - 2.0 and a_v < 90.0 + tol_a + 2.0) or (a_v > 270.0 - tol_a - 2.0 and a_v < 270.0 + tol_a + 2.0)):
 		return false
-	if curr_dir.y == 0 and (a_v < 10.0 or a_v > 350.0 or (a_v > 170.0 and a_v < 190.0)):
+	if curr_dir.y == 0 and (a_v < tol_a + 2.0 or a_v > 360.0 - tol_a - 2.0 or (a_v > 180.0 - tol_a - 2.0 and a_v < 180.0 + tol_a + 2.0)):
 		return false
 	while a_v > 90.0:
 		a_v -= 90.0
-	if a_v > 8.0 and a_v < 82.0:
+	if a_v > tol_a and a_v < 90.0 - tol_a:
+		return false
+	if park_stage == 1 and not park_reversed:
 		return false
 	in_parking_lot = true
 	if gear != GEAR_P:
@@ -834,8 +847,14 @@ func update(dt_in: float, game_mode: int, accel_in: bool, brake_in_raw: bool, st
 			player.a += move_dir * (-brake_power)
 		player.braking = true
 	elif accel:
+		var eng_eff: float = engine_power
+		if manual_gear_enabled and gear == GEAR_D:
+			var g_idx: int = clampi(manual_gear_sel, 1, 6) - 1
+			var g_caps := [9.0, 16.5, 24.5, 33.0, 42.5, 64.0]
+			var g_mult := [1.22, 1.10, 1.0, 0.92, 0.85, 0.80]
+			eng_eff = 0.0 if sl >= float(g_caps[g_idx]) else engine_power * float(g_mult[g_idx])
 		if gear == GEAR_D:
-			player.a += car_dir * engine_power
+			player.a += car_dir * eng_eff
 		elif gear == GEAR_R:
 			player.a += car_dir * (-engine_power)
 
@@ -997,19 +1016,21 @@ func prepare_cars_except_straight(save: DrSave) -> void:
 	var final_approach: bool = (not endless) and blocks_passed >= blocks_for_mission and (mission == DrMission.VIP or mission == DrMission.PARKING)
 	if not final_approach:
 		var last_lane: int = lane_seed
-		for i in 2:
+		var d_vdelta: int = [-4, 0, 5][clampi(difficulty, 0, 2)]
+		var wave_n: int = maxi(1, 2 + (clampi(traffic_density, 0, 2) - 1))
+		for i in wave_n:
 			var pick: int = _next_ai_pick()
 			var k1: int = ((kind + 1) + rng.next_int_bound(28)) % 29
 			var base: float = float(i * 21 + 38)
 			var jitter: float = (rng.next_float() - 0.5) * 4.0
-			_add_cars(k1, dst, nd, base + jitter * (4.5 - _half_len(k1)), (pick + 1) % 3, 4, i + 10, i * 4 + 30, rd)
+			_add_cars(k1, dst, nd, base + jitter * (4.5 - _half_len(k1)), (pick + 1) % 3, 4, i + 10, maxi(12, i * 4 + 30 + d_vdelta), rd)
 			kind = ((k1 + 1) + rng.next_int_bound(24)) % 25
 			var j2: float = (rng.next_float() - 0.5) * 4.0 * (4.5 - _half_len(kind))
-			_add_cars(kind, dst, nd, base + j2, (pick + 2) % 3, 4, i + 10, i * 4 + 32, rd)
+			_add_cars(kind, dst, nd, base + j2, (pick + 2) % 3, 4, i + 10, maxi(12, i * 4 + 32 + d_vdelta), rd)
 			last_lane = pick
 		kind = ((kind + 1) + rng.next_int_bound(28)) % 29
 		var j: float = (rng.next_float() - 0.5) * 4.0 * (4.5 - _half_len(kind)) + 80.0
-		_add_cars(kind, dst, nd, j, last_lane, 4, 12, 38, rd)
+		_add_cars(kind, dst, nd, j, last_lane, 4, 12, maxi(14, 38 + d_vdelta), rd)
 		lane_seed = last_lane
 	else:
 		for i in 9:
@@ -1034,27 +1055,31 @@ func prepare_cars_for_straight(save: DrSave) -> void:
 	clear_zone(dst.x, dst.y, nd)
 	var kind: int = rng.next_int_bound(29)
 	var lane: int = rng.next_int_bound(3)
+	var d_vdelta_s: int = [-4, 0, 5][clampi(difficulty, 0, 2)]
+	var dens_off: int = clampi(traffic_density, 0, 2) - 1
 	if mission == DrMission.HIGHWAY or mission == DrMission.LANE:
-		for i in 4:
+		var hw_n: int = maxi(2, 4 + dens_off)
+		for i in hw_n:
 			var pick: int = _next_ai_pick()
 			var k1: int = ((kind + 1) + rng.next_int_bound(28)) % 29
 			var base: float = float(i * 21 + 28)
 			var jitter: float = (rng.next_float() - 0.5) * 3.0
-			_add_cars(k1, dst, nd, base + jitter * (4.5 - _half_len(k1)), (pick + 1) % 3, 4, i + 12, 38, rd)
+			_add_cars(k1, dst, nd, base + jitter * (4.5 - _half_len(k1)), (pick + 1) % 3, 4, i + 12, maxi(16, 38 + d_vdelta_s), rd)
 			kind = ((k1 + 1) + rng.next_int_bound(28)) % 29
 			var j2: float = (rng.next_float() - 0.5) * 3.0 * (4.5 - _half_len(kind))
-			_add_cars(kind, dst, nd, base + j2, (pick + 2) % 3, 4, i + 12, 38, rd)
+			_add_cars(kind, dst, nd, base + j2, (pick + 2) % 3, 4, i + 12, maxi(16, 38 + d_vdelta_s), rd)
 			lane = pick
 	else:
-		for i in 3:
+		var st_n: int = maxi(1, 3 + dens_off)
+		for i in st_n:
 			var pick: int = _next_ai_pick()
 			var k1: int = ((kind + 1) + rng.next_int_bound(28)) % 29
 			var base: float = float(i * 21 - 10)
 			var jitter: float = (rng.next_float() - 0.5) * 4.0
-			_add_cars(k1, dst, nd, jitter * (4.5 - _half_len(k1)) + base, (pick + 1) % 3, 2, i + 18, 38, rd)
+			_add_cars(k1, dst, nd, jitter * (4.5 - _half_len(k1)) + base, (pick + 1) % 3, 2, i + 18, maxi(16, 38 + d_vdelta_s), rd)
 			kind = ((k1 + 1) + rng.next_int_bound(28)) % 29
 			var j2: float = (rng.next_float() - 0.5) * 4.0 * (4.5 - _half_len(kind))
-			_add_cars(kind, dst, nd, base + j2, (pick + 2) % 3, 2, i + 18, 38, rd)
+			_add_cars(kind, dst, nd, base + j2, (pick + 2) % 3, 2, i + 18, maxi(16, 38 + d_vdelta_s), rd)
 			lane = pick
 	for i in 3:
 		var l5: int = 1 if lane != 1 else (((lane + 1) + rng.next_int_bound(2)) % 3)

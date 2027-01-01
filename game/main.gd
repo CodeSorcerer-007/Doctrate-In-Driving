@@ -13,11 +13,12 @@ const Vehicle = preload("res://game/vehicle.gd")
 const Hud = preload("res://game/hud.gd")
 const Fx = preload("res://game/fx.gd")
 const Motor = preload("res://game/motor.gd")
+const DeviceTier = preload("res://game/device_tier.gd")
 
 const PROFILE := "user://driver.cfg"
 const DR_SAVE_PATH := "user://drdriving_save.json"
-const SAVE_VER := 4
-const FPS_CAPS := [0, 60, 90, 120, 144, 40]
+const SAVE_VER := 5
+const FPS_CAPS := [0, 30, 40, 60, 90, 120, 144]
 const SOLO_SLOTS := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13]
 const CITY_SLOT_MAP := {
 	0: CitySim.M_HIGHWAY,
@@ -41,6 +42,7 @@ var city := CityWorld.new()
 var sim := Drive.new()
 var city_sim := CitySim.new()
 var in_city := true
+var _road_created := false
 var active_slot := 0
 var fx := Fx.new()
 var sound := Motor.new()
@@ -62,8 +64,17 @@ var cones_root := Node3D.new()
 # View & settings
 var cam_mode := 0 # 0 Near Chase, 1 Cockpit (Driver's seat), 2 Far Chase
 var cockpit := false
-var quality := 0 if OS.has_feature("mobile") else 2
+var device_spec: Dictionary = {}
+var max_quality := 2
+var allowed_fps: Array = [30, 40, 60]
+var quality_prof: Dictionary = {}
+var quality := 0
 var fps_cap := 0
+var _mirror_skip := 2
+var _auto_scale_drop := 0.0
+var _gov_timer := 0.0
+var _gov_frames := 0
+var _gov_applied := false
 var vsync_enabled := true
 var control_mode := 0 # 0 Wheel, 1 Buttons, 2 Tilt
 var tilt_offset := 0.0
@@ -91,6 +102,7 @@ var countdown := 0.0 # resume countdown only (start countdown is DrSession.START
 var last_cd_int := 0
 var last_best_flag := false
 var last_daily_bonus := 0
+var last_gold_bonus := 0
 var sound_cue := ""
 var sound_cue_until := 0
 var success_cam_pos := Vector3.ZERO
@@ -141,17 +153,19 @@ var prev_police_gap := 0.0
 var prev_c_traffic := {} # slot_id -> Vector3(x, z, angle)
 
 func _ready() -> void:
+	device_spec = DeviceTier.detect()
+	max_quality = int(device_spec["max_quality"])
+	allowed_fps = device_spec["allowed_fps"]
+	quality = int(device_spec["default_quality"])
+	fps_cap = int(device_spec["default_fps"])
 	load_profile()
+	quality = clampi(quality, 0, max_quality)
+	fps_cap = DeviceTier.clamp_fps_to_allowed(fps_cap, allowed_fps)
 	add_child(sound)
 	sound.apply_volumes()
-	add_child(road)
-	road.create()
-	road.visible = false
 	add_child(city)
 	city.create()
 	city.visible = true
-	if road.env_node.get_parent() == road:
-		road.remove_child(road.env_node)
 	add_child(fx)
 	add_child(cones_root)
 	cones_root.visible = false
@@ -192,22 +206,60 @@ func _ready() -> void:
 	hud.open("title")
 
 func set_quality(value: int) -> void:
-	quality = clampi(value, 0, 2)
+	quality = clampi(value, 0, max_quality)
 	var is_mob := OS.has_feature("mobile")
-	get_viewport().scaling_3d_scale = [0.72 if is_mob else 0.80, 0.82 if is_mob else 0.88, 0.90 if is_mob else 1.0][quality]
-	get_viewport().msaa_3d = Viewport.MSAA_4X if (quality == 2 and not is_mob) else Viewport.MSAA_DISABLED
-	far = [210.0 if is_mob else 240.0, 250.0 if is_mob else 290.0, 290.0 if is_mob else 340.0][quality]
-	camera.far = 520.0
-	if is_mob:
-		mirror.size = [Vector2i(480, 84), Vector2i(560, 96), Vector2i(640, 112)][quality]
-	else:
-		mirror.size = [Vector2i(640, 112), Vector2i(896, 144), Vector2i(1280, 192)][quality]
+	quality_prof = DeviceTier.profile(quality, is_mob)
+	var eff_scale := maxf(0.52, float(quality_prof["scale"]) - _auto_scale_drop)
+	get_viewport().scaling_3d_scale = eff_scale
+	get_viewport().msaa_3d = int(quality_prof["msaa"])
+	far = float(quality_prof["far"])
+	camera.far = float(quality_prof["cam_far"])
+	rear.far = float(quality_prof["rear_far"])
+	mirror.size = quality_prof["mirror_size"]
+	_mirror_skip = int(quality_prof["mirror_skip"])
+	var fast_f := bool(quality_prof["fast_mode"])
+	city.apply_quality_profile(quality_prof)
+	if _road_created and road and road.surface:
+		road.surface.set_shader_parameter("fast_mode", 1.0 if fast_f else 0.0)
+	if player and is_instance_valid(player) and not player.is_ghost:
+		player.set_fast_mode(fast_f)
+	if patrol and is_instance_valid(patrol):
+		patrol.set_fast_mode(fast_f)
+	for k in city_car_pool.keys():
+		var vn: Vehicle = city_car_pool[k]["node"]
+		if is_instance_valid(vn) and not vn.is_ghost:
+			vn.set_fast_mode(fast_f)
 	apply_display_pacing()
 
 func apply_display_pacing() -> void:
+	fps_cap = DeviceTier.clamp_fps_to_allowed(fps_cap, allowed_fps)
 	Engine.max_fps = fps_cap
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_enabled else DisplayServer.VSYNC_DISABLED)
+
+func cycle_quality() -> void:
+	if max_quality == 0:
+		hud.tell("LOCKED TO LOW • %s (%.1f GB)" % [str(device_spec.get("gpu", "GPU")), float(device_spec.get("ram_gb", 0.0))])
+		return
+	var next_q := (quality + 1) % (max_quality + 1)
+	set_quality(next_q)
+	save_profile()
+	if max_quality < 3 and next_q == max_quality:
+		hud.tell("MAX FOR DEVICE: %s" % DeviceTier.TIER_NAMES[max_quality])
+
+func cycle_fps_cap() -> void:
+	if allowed_fps.size() <= 1:
+		hud.tell("LOCKED TO %d FPS FOR THIS DEVICE" % int(allowed_fps[0]))
+		return
+	var ci := allowed_fps.find(fps_cap)
+	fps_cap = int(allowed_fps[(ci + 1) % allowed_fps.size()])
+	apply_display_pacing()
+	save_profile()
+
+func device_tier_summary() -> String:
+	var ram := float(device_spec.get("ram_gb", 0.0))
+	var ram_s := ("%.1f GB" % ram) if ram > 0.5 else "—"
+	return "%s • %s • %s • %d HZ" % [str(device_spec.get("tier_name", "MID")), str(device_spec.get("gpu", "GPU")), ram_s, int(device_spec.get("hz", 60))]
 
 func display_refresh_hz() -> int:
 	if DisplayServer.get_name() == "headless":
@@ -225,15 +277,31 @@ func fps_cap_label() -> String:
 		_:
 			return "%d FPS" % fps_cap
 
+func _ensure_road() -> void:
+	if _road_created:
+		return
+	_road_created = true
+	add_child(road)
+	road.create()
+	road.visible = false
+	var fast_r := (quality == 0) or (OS.has_feature("mobile") and quality <= 1)
+	if road.surface:
+		road.surface.set_shader_parameter("fast_mode", 1.0 if fast_r else 0.0)
+	if road.env_node.get_parent() == road:
+		road.remove_child(road.env_node)
+
 func _set_world_city(flag: bool) -> void:
-	if in_city == flag and road.visible == (not flag) and city.visible == flag:
+	if not flag:
+		_ensure_road()
+	if in_city == flag and (not _road_created or road.visible == (not flag)) and city.visible == flag:
 		return
 	in_city = flag
-	road.visible = not flag
+	if _road_created:
+		road.visible = not flag
 	city.visible = flag
 	cones_root.visible = false
 	if flag:
-		if road.env_node.get_parent() == road:
+		if _road_created and road.env_node.get_parent() == road:
 			road.remove_child(road.env_node)
 		if city.env_node.get_parent() != city:
 			city.add_child(city.env_node)
@@ -269,6 +337,8 @@ func _sync_city_traffic_meshes(dt: float, bcfg: Dictionary, c_interp: bool, ca: 
 			add_child(vn)
 			vn.make(DrCars.visual_color(dr_k), str(tc["kind"]), false, false, 0, false)
 			vn.apply_biome(bcfg, rain_amt)
+			var fast_t := (quality == 0) or (OS.has_feature("mobile") and quality <= 1)
+			vn.set_fast_mode(fast_t)
 			entry = {"node": vn, "dr_kind": dr_k}
 			city_car_pool[tid] = entry
 		else:
@@ -350,13 +420,12 @@ func sync_owned_array() -> void:
 	credits = city_sim.dr_save.coin
 
 func apply_showroom_env() -> void:
+	# v5.0 Garage Showroom uses our real PBR HDRI city boulevard instead of legacy unshaded Coast!
+	_set_world_city(true)
 	if hud.page == "garage":
-		_set_world_city(false)
 		for k in city_car_pool.keys():
 			var nd: Vehicle = city_car_pool[k]["node"]
 			if is_instance_valid(nd): nd.visible = false
-	else:
-		_set_world_city(true)
 	var target_biome: int = city_sim.biome
 	if hud.page == "garage":
 		target_biome = [Drive.BIOME_COAST, Drive.BIOME_METRO, Drive.BIOME_NIGHT, Drive.BIOME_NIGHT][clampi(showroom_env, 0, 3)]
@@ -367,10 +436,7 @@ func apply_showroom_env() -> void:
 		rain_amt = 1.0 if city_sim.weather == 1 else 0.0
 		fx.reset()
 	var bcfg: Dictionary = Drive.BIOMES[clampi(target_biome, 0, Drive.BIOMES.size() - 1)]
-	if in_city:
-		city.apply_biome(target_biome)
-	else:
-		road.build_biome(target_biome)
+	city.apply_biome(target_biome)
 	if player and is_instance_valid(player):
 		player.apply_biome(bcfg, rain_amt)
 
@@ -387,14 +453,18 @@ func rebuild_player_mesh(car_override: int = -1) -> void:
 	add_child(player)
 	var col: Color = Vehicle.PALETTE[clampi(paint, 0, Vehicle.PALETTE.size() - 1)]
 	var p_text := current_plate_text()
-	player.make(col, vk, is_pat, true, rim, stripe, false, underglow, p_text)
+	player.make(col, vk, is_pat, true, rim, stripe, false, underglow, p_text, cid)
 	var active_b: int = city_sim.biome
 	if hud.page == "garage":
 		active_b = [Drive.BIOME_COAST, Drive.BIOME_METRO, Drive.BIOME_NIGHT, Drive.BIOME_NIGHT][clampi(showroom_env, 0, 3)]
 	var bcfg: Dictionary = Drive.BIOMES[clampi(active_b, 0, Drive.BIOMES.size() - 1)]
 	player.apply_biome(bcfg, 1.0 if (hud.page == "garage" and showroom_env == 3) else rain_amt)
+	var fast_p := bool(quality_prof.get("fast_mode", quality == 0))
+	player.set_fast_mode(fast_p)
 	var dmg_frac: float = clampf(float(city_sim.dr_save.car_damage[clampi(cid, 0, 31)]) / 9000.0, 0.0, 1.0)
 	player.apply_style(col, rim, stripe, dmg_frac, underglow, p_text)
+	if sound and is_instance_valid(sound):
+		sound.set_car_bank(Vehicle.hero_model_for_car_id(cid, "police" if is_pat else vk))
 
 func apply_player_style() -> void:
 	if player and is_instance_valid(player):
@@ -414,6 +484,11 @@ func sync_career_to_city() -> void:
 	city_sim.weather = sim.weather
 	city_sim.traffic_density = sim.traffic_density
 	city_sim.manual_gear = sim.manual_gear
+	if city_sim.dr_world != null:
+		city_sim.dr_world.difficulty = sim.difficulty
+		city_sim.dr_world.traffic_density = sim.traffic_density
+		city_sim.dr_world.weather_wet = (sim.weather == 1)
+		city_sim.dr_world.manual_gear_enabled = sim.manual_gear
 	city_sim.sync_condition()
 	sync_owned_array()
 	sim.condition = city_sim.condition
@@ -491,7 +566,7 @@ func begin(mode: int, second: bool = false, stay_silent: bool = false, override_
 	visual_roll = 0.0; visual_pitch = 0.0; cam_x_lag = 0.0
 	has_prev_tick = false; _snapshot_prev_state()
 	hitstop_timer = 0.0; cam_flash = 0.0; countdown = 0.0; last_cd_int = 0
-	last_best_flag = false; last_daily_bonus = 0; sound_cue = ""; sound_cue_until = 0
+	last_best_flag = false; last_daily_bonus = 0; last_gold_bonus = 0; sound_cue = ""; sound_cue_until = 0
 	if not stay_silent:
 		hud.page = ""; hud.actions.clear(); hud.release()
 		sound.countdown_beep(false)
@@ -569,6 +644,7 @@ func save_profile() -> void:
 		["difficulty", sim.difficulty],
 		["weather", sim.weather],
 		["traffic_density", sim.traffic_density],
+		["park_stage", sim.park_stage],
 		["free_biome", free_biome],
 		["showroom_env", showroom_env],
 		["haptics", haptics],
@@ -603,16 +679,18 @@ func load_profile() -> void:
 		city_sim.dr_save = DrSave.new()
 		sync_owned_array()
 		return
-	# 1. Load Dr. Driving JSON save if present
+	# 1. Load Dr. Driving JSON save if present (validate strict parse before skipping .bak!)
 	var loaded_dr := false
 	for path in [DR_SAVE_PATH, DR_SAVE_PATH + ".bak"]:
 		if FileAccess.file_exists(path):
 			var txt := FileAccess.get_file_as_string(path)
 			if not txt.strip_edges().is_empty():
 				var res: Dictionary = DrSave.from_json_strict(txt)
-				city_sim.dr_save = res["save"]
-				loaded_dr = true
-				break
+				if bool(res["ok"]):
+					city_sim.dr_save = res["save"]
+					loaded_dr = true
+					break
+				push_warning("Corrupt Dr. Driving save at %s (%s); trying backup" % [path, str(res["error"])])
 	if not loaded_dr:
 		city_sim.dr_save = DrSave.new()
 
@@ -630,9 +708,9 @@ func load_profile() -> void:
 		stripe = bool(cfg.get_value("driver", "stripe", false))
 		underglow = clampi(int(cfg.get_value("driver", "underglow", 0)), 0, Vehicle.UNDERGLOW_PALETTE.size() - 1)
 		plate_idx = clampi(int(cfg.get_value("driver", "plate_idx", 0)), 0, Vehicle.PLATE_PRESETS.size() - 1)
-		quality = clampi(int(cfg.get_value("driver", "quality", quality)), 0, 2)
-		var loaded_cap := int(cfg.get_value("driver", "fps_cap", 0))
-		fps_cap = loaded_cap if FPS_CAPS.has(loaded_cap) else 0
+		quality = clampi(int(cfg.get_value("driver", "quality", quality)), 0, max_quality)
+		var loaded_cap := int(cfg.get_value("driver", "fps_cap", fps_cap))
+		fps_cap = DeviceTier.clamp_fps_to_allowed(loaded_cap, allowed_fps)
 		vsync_enabled = bool(cfg.get_value("driver", "vsync_enabled", true))
 		control_mode = 2 if not city_sim.dr_save.accel_disabled else clampi(int(cfg.get_value("driver", "control_mode", 0)), 0, 1)
 		tilt_offset = clampf(float(cfg.get_value("driver", "tilt_offset", 0.0)), -4.0, 4.0)
@@ -646,6 +724,7 @@ func load_profile() -> void:
 		sim.difficulty = clampi(int(cfg.get_value("driver", "difficulty", 1)), 0, 2)
 		sim.weather = clampi(int(cfg.get_value("driver", "weather", 0)), 0, 1)
 		sim.traffic_density = clampi(int(cfg.get_value("driver", "traffic_density", 1)), 0, 2)
+		sim.park_stage = clampi(int(cfg.get_value("driver", "park_stage", 0)), 0, 2)
 		free_biome = clampi(int(cfg.get_value("driver", "free_biome", Drive.BIOME_METRO)), 0, Drive.BIOMES.size() - 1)
 		showroom_env = clampi(int(cfg.get_value("driver", "showroom_env", 0)), 0, 3)
 		haptics = bool(cfg.get_value("driver", "haptics", true))
@@ -665,6 +744,16 @@ func load_profile() -> void:
 		var h_raw = cfg.get_value("driver", "hints_done", {})
 		hints_done = h_raw if h_raw is Dictionary else {}
 		daily_done_date = str(cfg.get_value("driver", "daily_done_date", ""))
+	if not loaded_dr and loaded_ok and total_stars() > 0:
+		# One-time v4.1.1 -> v4.5.0 upgrade grant so legacy stars carry coins & starter gold!
+		var old_st: int = total_stars()
+		var grant_g: int = 0
+		for k in stars_map:
+			if int(stars_map[k]) >= 3:
+				grant_g += 1
+		city_sim.dr_save.coin = maxi(city_sim.dr_save.coin, old_st * 25)
+		DrEconomy.award_offline_gold(city_sim.dr_save, maxi(1, grant_g))
+		save_profile()
 	sync_owned_array()
 	backfill_badges()
 	garage_car = city_sim.car_id
@@ -691,6 +780,7 @@ func reset_profile() -> void:
 	rebuild_player_mesh()
 
 func _exit_tree() -> void:
+	Vehicle.clear_caches()
 	if road and is_instance_valid(road.env_node) and road.env_node.get_parent() == null:
 		road.env_node.queue_free()
 	if city and is_instance_valid(city.env_node) and city.env_node.get_parent() == null:
@@ -736,6 +826,7 @@ func _physics_process(dt: float) -> void:
 
 	var gas: bool = hud.gas or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
 	var brake: bool = hud.brake or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
+	sound.set_throttle(gas and not brake)
 
 	if absf(steer) > 0.25:
 		hints_done["steer"] = true
@@ -846,20 +937,36 @@ func _physics_process(dt: float) -> void:
 		credits = city_sim.dr_save.coin
 
 		if active_slot == 11:
+			# Do NOT pay fake +1 G on Run 1 handoff before P2 drives!
+			city_sim.dr_save.gold = snap_gold
 			if first_time == 0.0:
 				first_time = city_sim.elapsed
 				first_collisions = city_sim.collisions
 				first_ghost = city_sim.ghost_samples.duplicate()
 				_pending_result_page = "handoff"
 			else:
+				var diff_d: float = first_time - city_sim.elapsed
+				var tie_d: bool = absf(diff_d) < 0.05 and first_collisions == city_sim.collisions
+				if not tie_d:
+					var run_d: Dictionary = city_sim.dr_world.run_stats()
+					var mp_r: Dictionary = DrEconomy.finish_multiplayer(city_sim.dr_save, run_d, DrEconomy.Outcome.SUCCESS, city_sim.dr_save.rating, false)
+					last_gold_bonus = 1 if bool(mp_r["gold_bonus"]) else 0
+					for aid in mp_r["unlocked"]:
+						sim.new_badges.append("dr_ach_%d" % int(aid))
+				backfill_badges()
+				credits = city_sim.dr_save.coin
+				save_profile()
 				_pending_result_page = "duel_result"
 		else:
 			last_daily_bonus = 0
+			last_gold_bonus = 0
 			last_best_flag = result_new_record
 			if sim.won and active_slot == daily_mode() and not is_daily_complete():
 				daily_done_date = today_key()
 				last_daily_bonus = 120
 				city_sim.dr_save.coin += last_daily_bonus
+				DrEconomy.award_offline_gold(city_sim.dr_save, 2)
+				last_gold_bonus += 2
 				credits = city_sim.dr_save.coin
 			if sim.won:
 				var prev_best_c: float = float(best.get(active_slot, INF))
@@ -868,6 +975,10 @@ func _physics_process(dt: float) -> void:
 					if active_slot == 6 and city_sim.ghost_samples.size() > 2:
 						best_ghosts[6] = city_sim.ghost_samples.duplicate()
 				var prev_st_c: int = int(stars_map.get(active_slot, 0))
+				if sim.stars >= 3:
+					var g_3s: int = 2 if prev_st_c < 3 else 1
+					DrEconomy.award_offline_gold(city_sim.dr_save, g_3s)
+					last_gold_bonus += g_3s
 				if sim.stars > prev_st_c:
 					stars_map[active_slot] = sim.stars
 			save_profile()
@@ -890,11 +1001,24 @@ func _process(dt: float) -> void:
 		visual_roll = lerpf(visual_roll, city_sim.body_roll, 1.0 - exp(-dt * 11.0))
 		visual_pitch = lerpf(visual_pitch, city_sim.body_pitch, 1.0 - exp(-dt * 10.0))
 		cam_x_lag = lerpf(cam_x_lag, city_sim.steering * 0.45, 1.0 - exp(-dt * 4.5))
+		# Lightweight runtime governor for unknown mobile chipsets (drops scale smoothly if <17 FPS sustained)
+		if OS.has_feature("mobile") and not _gov_applied and dt < 0.25:
+			_gov_timer += dt
+			_gov_frames += 1
+			if _gov_timer >= 10.0:
+				var avg_fps := float(_gov_frames) / _gov_timer
+				_gov_timer = 0.0
+				_gov_frames = 0
+				if avg_fps < 17.0 and get_viewport().scaling_3d_scale > 0.54:
+					_auto_scale_drop += 0.08
+					_gov_applied = true
+					set_quality(quality)
+					hud.tell("AUTO-TUNED RESOLUTION FOR SMOOTH FPS")
 
 	var target_rain := 1.0 if ((hud.page == "garage" and showroom_env == 3) or (hud.page != "garage" and city_sim.weather == 1)) else 0.0
 	rain_amt = lerpf(rain_amt, target_rain, 1.0 - exp(-dt * 4.0))
 	if player and is_instance_valid(player) and not player.is_ghost:
-		player.enamel.set_shader_parameter("rain_amt", rain_amt)
+		player.set_rain(rain_amt)
 
 	var audio_paused := hud.page != "" or countdown > 0.0 or city_sim.dr_save.sound_disabled
 	var blink_on := sin(time_sec * 8.5) > 0.0
@@ -940,17 +1064,27 @@ func update_view(dt: float) -> void:
 		var cid_g: int = garage_car
 		var is_trk_g: bool = (cid_g == DrCars.TRUCK_CAR or cid_g == DrCars.BUS_CAR)
 		var b_g: int = [Drive.BIOME_COAST, Drive.BIOME_METRO, Drive.BIOME_NIGHT, Drive.BIOME_NIGHT][clampi(showroom_env, 0, 3)]
-		road.update_road(0.0, 0.0, showroom_env >= 2, Vehicle.UNDERGLOW_PALETTE[clampi(underglow, 0, 4)], underglow > 0, rain_amt, false, 999.0, far, time_sec, 0.0, 9999.0, 0.0, false, 9999.0, 0.0, 0.0, false)
+		var g_pos := Vector3(4.8, 0.0, -28.0)
+		var prev_bm := city_sim.biome
+		city_sim.biome = b_g
+		city.update_city(city_sim, g_pos.x, g_pos.z, 0.0, rain_amt, time_sec)
+		city_sim.biome = prev_bm
+		city.turn_arrow.visible = false
+		city.checkpoint_gate.visible = false
+		city.park_decal.visible = false
+		city.road_mat.set_shader_parameter("underglow_col", Vehicle.UNDERGLOW_PALETTE[clampi(underglow, 0, 4)])
+		city.road_mat.set_shader_parameter("underglow_on", 1.0 if underglow > 0 else 0.0)
+		city.road_mat.set_shader_parameter("headlights_on", 1.0 if showroom_env >= 2 else 0.0)
 		player.visible = true
-		player.position = Vector3.ZERO
+		player.position = g_pos
 		player.rotation.y = 0.0
 		player.animate(0.0, 0.0, false, false, showroom_env >= 2, 0, 1.0, 0.0, 0.0, sin(time_sec * 18.0) if cid_g == 7 else 0.0)
 		patrol.visible = false
 		ghost_car.visible = false
-		var dist_g: float = 10.6 if is_trk_g else 7.6
-		camera.position = Vector3(sin(orbit_angle) * dist_g, 3.2 if is_trk_g else 2.18, cos(orbit_angle) * dist_g)
-		camera.look_at(Vector3(0, 0.90 if is_trk_g else 0.16, 0.0), Vector3.UP)
-		camera.fov = 45.0
+		var dist_g: float = 10.6 if is_trk_g else 6.8
+		camera.position = g_pos + Vector3(sin(orbit_angle) * dist_g, 2.9 if is_trk_g else 1.72, cos(orbit_angle) * dist_g)
+		camera.look_at(g_pos + Vector3(0, 0.90 if is_trk_g else 0.56, 0.0), Vector3.UP)
+		camera.fov = 44.0
 		return
 
 	var c_interp := hud.page == "" and has_prev_tick and countdown <= 0.0 and hitstop_timer <= 0.0 and is_physics_processing() and DisplayServer.get_name() != "headless" and Vector2(city_sim.wx - prev_c_wx, city_sim.wz - prev_c_wz).length() < 18.0
@@ -967,8 +1101,8 @@ func update_view(dt: float) -> void:
 	city.update_city(city_sim, wx_v, wz_v, y_v, rain_amt, time_sec)
 	var ug_col_c: Color = Vehicle.UNDERGLOW_PALETTE[clampi(underglow, 0, Vehicle.UNDERGLOW_PALETTE.size() - 1)]
 	var ug_on_c := underglow > 0 and (hud.page == "title" or city_sim.headlights or city_sim.biome == Drive.BIOME_NIGHT or rain_amt > 0.2)
-	city.city_mat.set_shader_parameter("underglow_col", ug_col_c)
-	city.city_mat.set_shader_parameter("underglow_on", 1.0 if ug_on_c else 0.0)
+	city.road_mat.set_shader_parameter("underglow_col", ug_col_c)
+	city.road_mat.set_shader_parameter("underglow_on", 1.0 if ug_on_c else 0.0)
 
 	var sig_render: int = 2 if city_sim.emergency else city_sim.signal_dir
 	player.visible = (cam_mode != 1) or hud.page == "title" or _result_opened
@@ -983,7 +1117,7 @@ func update_view(dt: float) -> void:
 		var pyaw_v := lerp_angle(prev_c_police_yaw, city_sim.police_yaw, ca) if c_interp else city_sim.police_yaw
 		patrol.position = Vector3(ppos_v.x, 0.0, ppos_v.y)
 		patrol.rotation.y = -pyaw_v
-		patrol.enamel.set_shader_parameter("beacon", pb)
+		patrol.set_beacon(pb)
 		patrol.animate(city_sim.speed * dt if city_sim.started else 0.0, 0.0, false, false, true, 0, c_blink, 0.0, 0.0, pb)
 
 	# Opponent / Ghost car (Dr. Driving ghost: faint translucent car that never collides)
@@ -1042,7 +1176,13 @@ func update_view(dt: float) -> void:
 		camera.look_at(Vector3(c_pos.x, 1.0, c_pos.z), Vector3.UP)
 		camera.fov = (26.0 if cam_mode == 2 else 30.0) + absf(city_sim.speed) * 0.12
 
-	# Live rear-view mirror camera (Dr. Driving camBack; step behind chassis in chase view so roof doesn't block mirror)
+	# Live rear-view mirror camera — skip SubViewport render completely when all mirrors are hidden!
+	var in_rev_m: bool = (city_sim.gear_mode == CitySim.GEAR_R)
+	var sess_m := city_sim.dr_session
+	var need_mirror: bool = (cam_mode != 1) or in_rev_m or (sess_m != null and (sess_m.mirror_back or sess_m.mirror_left or sess_m.mirror_right))
+	if not need_mirror:
+		mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		return
 	var dr_p := city_sim.dr_world.player
 	var info_p: Dictionary = DrCars.car(dr_p.kind)
 	var eh_m: float = float(info_p["eye_height"])
@@ -1054,6 +1194,6 @@ func update_view(dt: float) -> void:
 		var rh := maxf(eh_m + 0.55, 1.95)
 		rear.position = Vector3(dr_p.cx + back_d.x * 3.0, rh, dr_p.cy + back_d.y * 3.0)
 		rear.look_at(Vector3(dr_p.cx + back_d.x * 28.0, rh - 0.15, dr_p.cy + back_d.y * 28.0), Vector3.UP)
-	var ms_c := 3 if (OS.has_feature("mobile") and quality == 0) else (2 if (OS.has_feature("mobile") or quality == 0) else 1)
+	var ms_c := maxi(1, _mirror_skip)
 	if frame % ms_c == 0 or dt == 0.0:
 		mirror.render_target_update_mode = SubViewport.UPDATE_ONCE

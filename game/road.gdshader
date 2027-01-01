@@ -17,6 +17,7 @@ uniform float rain_amt = 0.0;
 uniform float night_amt = 0.0;
 uniform float canyon_amt = 0.0;
 uniform float coast_amt = 0.0;
+uniform float fast_mode = 0.0;
 uniform float curve_z_offset = 0.0;
 uniform float player_z = 0.0;
 uniform float player_x = 0.0;
@@ -144,38 +145,40 @@ void fragment() {
 		col = mix(col, ref_sky, clamp(puddle_s * 0.34 * fresnel, 0.0, 0.32));
 		col += ref_sky * ref_w * 0.22;
 
-		// Dual staggered jittered raindrop ripples (soft, sparse, zero polka-dot grid!)
-		float rip_fade = 1.0 - smoothstep(14.0, 42.0, cam_dist);
+		// Dual staggered jittered raindrop ripples (single octave in mobile fast_mode!)
+		float rip_fade = 1.0 - smoothstep(14.0, fast_mode > 0.5 ? 26.0 : 42.0, cam_dist);
 		if (rain_amt > 0.12 && puddle > 0.14 && rip_fade > 0.02) {
 			vec2 c1 = floor(p * 1.15);
 			vec2 f1 = fract(p * 1.15) - 0.5;
 			float r1 = hash21(c1);
 			float a1 = fract(time_sec * 1.35 + r1 * 6.7);
 			float d1 = length(f1 - (vec2(fract(r1 * 13.7), fract(r1 * 29.1)) - 0.5) * 0.52);
-			float ring1 = smoothstep(0.028, 0.004, abs(d1 - a1 * 0.30)) * (1.0 - a1) * (1.0 - a1) * step(0.42, r1);
-			vec2 p2 = p * 1.73 + vec2(3.17, 7.41);
-			vec2 c2 = floor(p2);
-			vec2 f2 = fract(p2) - 0.5;
-			float r2 = hash21(c2 + 17.3);
-			float a2 = fract(time_sec * 1.65 + r2 * 8.3);
-			float d2 = length(f2 - (vec2(fract(r2 * 19.3), fract(r2 * 7.7)) - 0.5) * 0.52);
-			float ring2 = smoothstep(0.024, 0.004, abs(d2 - a2 * 0.26)) * (1.0 - a2) * (1.0 - a2) * step(0.48, r2);
-			col += vec3(0.72, 0.84, 0.96) * (ring1 + ring2) * puddle * rain_amt * rip_fade * 0.085;
+			float ring_sum = smoothstep(0.028, 0.004, abs(d1 - a1 * 0.30)) * (1.0 - a1) * (1.0 - a1) * step(0.42, r1);
+			if (fast_mode < 0.5) {
+				vec2 p2 = p * 1.73 + vec2(3.17, 7.41);
+				vec2 c2 = floor(p2);
+				vec2 f2 = fract(p2) - 0.5;
+				float r2 = hash21(c2 + 17.3);
+				float a2 = fract(time_sec * 1.65 + r2 * 8.3);
+				float d2 = length(f2 - (vec2(fract(r2 * 19.3), fract(r2 * 7.7)) - 0.5) * 0.52);
+				ring_sum += smoothstep(0.024, 0.004, abs(d2 - a2 * 0.26)) * (1.0 - a2) * (1.0 - a2) * step(0.48, r2);
+			}
+			col += vec3(0.72, 0.84, 0.96) * ring_sum * puddle * rain_amt * rip_fade * 0.085;
 		}
 
 		col *= (1.0 - 0.24 * shoulder) * gutter_ao;
 
-		// Player dynamic asymmetric dipped headlight cones (smooth origin fade, night/rain-gated!)
-		float hl_vis = headlights_on * clamp(night_amt * 0.88 + rain_amt * 0.48 + 0.08, 0.0, 1.0);
+		// Player dynamic asymmetric dipped headlight cones (refined non-milky textured beams!)
+		float hl_vis = headlights_on * clamp(night_amt * 0.86 + rain_amt * 0.42 + 0.06, 0.0, 1.0);
 		if (hl_vis > 0.02) {
 			float dz = (player_z - wp.z) - 2.0;
-			float env_z = smoothstep(-0.1, 2.8, dz) * smoothstep(50.0, 12.0, dz);
+			float env_z = smoothstep(0.2, 3.2, dz) * smoothstep(42.0, 9.5, dz);
 			if (env_z > 0.002) {
-				float inv_s = 1.0 / (1.28 + max(dz, 0.0) * 0.16);
+				float inv_s = 1.0 / (0.94 + max(dz, 0.0) * 0.13);
 				float qL = max(0.0, 1.0 - abs(wp.x - (player_x - 0.70)) * inv_s);
 				float qR = max(0.0, 1.0 - abs(wp.x - (player_x + 0.70)) * inv_s);
-				float cone = (qL * qL + qR * qR) * env_z;
-				col += vec3(1.10, 1.00, 0.78) * cone * hl_vis * (0.28 + 0.28 * night_amt + 0.10 * wet);
+				float cone = (qL * qL + qR * qR) * env_z * (0.64 + 0.48 * fine);
+				col += vec3(1.00, 0.92, 0.74) * cone * hl_vis * (0.13 + 0.17 * night_amt + 0.05 * wet);
 			}
 		}
 

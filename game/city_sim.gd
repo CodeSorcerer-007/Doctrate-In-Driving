@@ -263,6 +263,15 @@ func rpm() -> float:
 		return clampf(0.14 + absf(speed) / 9.5 * 0.86, 0.14, 1.0)
 	var sp: float = absf(speed)
 	var g_tops := [9.0, 16.5, 24.5, 33.0, 42.5, 64.0]
+	if manual_gear and dr_world != null and gear_mode == GEAR_D:
+		gear = clampi(gear, 1, 6)
+		dr_world.manual_gear_enabled = true
+		dr_world.manual_gear_sel = gear
+		var prev_m: float = 0.0 if gear == 1 else g_tops[gear - 2]
+		var frac_m: float = clampf((sp - prev_m) / maxf(1.0, g_tops[gear - 1] - prev_m), 0.0, 1.0)
+		return clampf(0.16 + (0.24 if gear > 1 else 0.0) + frac_m * (0.80 if gear == 1 else 0.59), 0.14, 1.0)
+	if dr_world != null:
+		dr_world.manual_gear_enabled = false
 	var prev_v: float = 0.0
 	gear = 1
 	for i in g_tops.size():
@@ -369,6 +378,13 @@ func start(
 	dr_world = DrWorld.new(use_car, last_seed)
 	dr_world.mission = dm
 	dr_world.endless = (mode == M_FREE_CITY)
+	dr_world.difficulty = difficulty
+	dr_world.traffic_density = traffic_density
+	dr_world.weather_wet = (weather == 1)
+	dr_world.manual_gear_enabled = manual_gear
+	dr_world.manual_gear_sel = 1
+	dr_world.park_stage = park_stage if mode == M_PARK else 0
+	dr_world.park_reversed = false
 	if mode == M_DUEL:
 		var info := DrMission.MissionInfo.new(dm)
 		var course_rng := DrRandom.new(last_seed)
@@ -505,19 +521,41 @@ func step(dt: float, steer_in: float, gas_in: bool, brake_in: bool, hbrake_in: b
 	# Wait for game to transition STARTING -> PLAYING (2.4s in Dr. Driving!)
 	var evs: Array = dr_session.frame(dt, inp, dr_save)
 
-	# Handle optional Doctrate Time Trial (29s limit) & Pursuit (patrol interceptor)
+	# Handle optional Doctrate Time Trial (45s), Heavy Haul cargo HP, Parking stages & Pursuit
 	if dr_session.phase == DrSession.Phase.PLAYING and not dr_session.is_over():
 		if mode == M_PURSUIT and dr_world.travel_time > 0.1:
 			_update_pursuit(dt)
 			if police_gap < 3.6 and dr_world.travel_time > 3.5:
 				dr_session.force_fail(DrEconomy.Outcome.ACCIDENT, dr_save, evs)
-		# Fuel / Time Trial optional visual gauges
+		if mode == M_HEAVY:
+			var yaw_jerk := absf(wrapf(deg_to_rad(dr_world.player.angle) - _prev_yaw, -PI, PI)) / maxf(0.001, dt)
+			var dmg_rate: float = 0.0
+			if dr_world.drifting:
+				dmg_rate += 16.0
+			if dr_world.player.braking and dr_world.speed > 9.0:
+				dmg_rate += 9.5
+			if yaw_jerk > 0.55 and dr_world.speed > 4.0:
+				dmg_rate += (yaw_jerk - 0.55) * 14.0
+			cargo_hp = maxf(0.0, cargo_hp - dmg_rate * dt)
+			if cargo_hp <= 0.0:
+				dr_session.force_fail(DrEconomy.Outcome.NO_FUEL, dr_save, evs)
+				events.append({"type": "warn", "msg": "CARGO DAMAGED!"})
 		if mode == M_TIME_TRIAL and dr_world.travel_time > 45.0:
 			dr_session.force_fail(DrEconomy.Outcome.NO_FUEL, dr_save, evs)
+		if mode == M_PARK and park_stage == 1 and dr_world.parking["active"]:
+			var dp_rev: float = Vector2(dr_world.player.cx, dr_world.player.cy).distance_to(dr_world.parking["rect"]["c"])
+			if dp_rev < 18.0 and dr_world.gear == GEAR_R and dr_world.speed > 0.25:
+				park_reversed = true
+				dr_world.park_reversed = true
 		if mode == M_PARK and dr_world.in_parking_lot:
 			if elapsed >= next_park_beep:
 				next_park_beep = elapsed + 0.25
 				events.append({"type": "park_beep", "urgency": 1.0, "aligned": true})
+		elif mode == M_PARK and parking_active and park_stage == 1 and not park_reversed:
+			var pc_w: Vector2 = dr_world.parking["rect"]["c"]
+			if absf(pc_w.x - dr_world.player.cx) <= 0.8 and absf(pc_w.y - dr_world.player.cy) <= 0.8 and elapsed >= next_park_beep:
+				next_park_beep = elapsed + 0.55
+				events.append({"type": "warn", "msg": "REVERSE IN [R]!"})
 		elif mode == M_PARK and parking_active:
 			var dp: float = Vector2(dr_world.player.cx, dr_world.player.cy).distance_to(dr_world.parking["rect"]["c"])
 			if dp < 18.0 and elapsed >= next_park_beep and dr_world.speed > 0.12:
@@ -648,7 +686,10 @@ func step(dt: float, steer_in: float, gas_in: bool, brake_in: bool, hbrake_in: b
 			if out_code == DrEconomy.Outcome.ACCIDENT:
 				result = "Caught by Patrol" if (mode == M_PURSUIT and police_gap < 3.8) else "Accident"
 			elif out_code == DrEconomy.Outcome.NO_FUEL:
-				result = "Out of Time" if dr_world.travel_time >= DrWorld.MAX_RUN_SECONDS else "Out of Fuel"
+				if mode == M_HEAVY and cargo_hp <= 0.0:
+					result = "Cargo Damaged"
+				else:
+					result = "Out of Time" if dr_world.travel_time >= DrWorld.MAX_RUN_SECONDS else "Out of Fuel"
 			else:
 				result = "Mission Failed"
 		bonus_credits = dr_world.coins_acquired
@@ -742,7 +783,6 @@ func _sync_from_world(dt: float) -> void:
 	score = w.score
 	score_last = w.score_last
 	comfort = clampf((w.score / 150.0) * 100.0, 0.0, 100.0) if w.mission == DrMission.VIP else 100.0
-	cargo_hp = 100.0
 	coins_acquired = w.coins_acquired
 	perfect_turns = w.perfect_turns
 	sub_mission_count = w.sub_mission_count

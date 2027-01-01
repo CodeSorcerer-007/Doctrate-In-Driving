@@ -45,9 +45,9 @@ const ACHIEVEMENTS: Array[Dictionary] = [
 	{"id": 15, "kind": 10, "required": 100, "coin_reward": 500, "description": "Perfect Turn 100+"},
 	{"id": 16, "kind": 11, "required": 100, "coin_reward": 200, "description": "Maximum Speed 100+ km/h"},
 	{"id": 17, "kind": 12, "required": 10, "coin_reward": 1000, "description": "Driver Level 10"},
-	{"id": 18, "kind": 13, "required": 1, "coin_reward": 200, "description": "Multiplayer First Win"},
-	{"id": 19, "kind": 13, "required": 10, "coin_reward": 500, "description": "Multiplayer Win 10+"},
-	{"id": 20, "kind": 13, "required": 100, "coin_reward": 1000, "description": "Multiplayer Win 100+"},
+	{"id": 18, "kind": 13, "required": 1, "coin_reward": 200, "description": "Duel / MP First Win"},
+	{"id": 19, "kind": 13, "required": 10, "coin_reward": 500, "description": "Duel / MP Win 10+"},
+	{"id": 20, "kind": 13, "required": 100, "coin_reward": 1000, "description": "Duel / MP Win 100+"},
 	{"id": 21, "kind": 14, "required": 10, "coin_reward": 200, "description": "Broken Brake Mission Clear 10+"},
 	{"id": 22, "kind": 15, "required": 10, "coin_reward": 200, "description": "Truck Mission Clear 10+"},
 	{"id": 23, "kind": 16, "required": 10, "coin_reward": 200, "description": "Lane Mission Clear 10+"},
@@ -339,3 +339,7 @@ static func best_car_id(s: DrSave) -> int:
 		if owns_or_rents(s, i):
 			return i
 	return 0
+
+static func award_offline_gold(s: DrSave, amount: int) -> void:
+	if amount > 0:
+		s.gold += amount

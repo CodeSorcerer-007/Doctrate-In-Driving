@@ -13,6 +13,7 @@ uniform float night_amt = 0.0;
 uniform float rain_amt = 0.0;
 uniform float wetness = 0.20;
 uniform float canyon_amt = 0.0;
+uniform float fast_mode = 0.0;
 uniform float grid_pitch = 140.0;
 uniform float road_half = 10.0;
 uniform float player_x = 0.0;
@@ -64,7 +65,7 @@ void fragment() {
 		float agz = abs(gz);
 
 		vec4 gf = texture(grain_tex, p * 0.72);
-		vec4 gm = texture(grain_tex, p * 0.095 + vec2(0.19, 0.37));
+		vec4 gm = fast_mode > 0.5 ? gf : texture(grain_tex, p * 0.095 + vec2(0.19, 0.37));
 		float fine = gf.r;
 		float mid = gm.g;
 		float pr = gm.b * 0.78 + gf.b * 0.22;
@@ -74,7 +75,7 @@ void fragment() {
 
 		float bump_fade = 1.0 - smoothstep(22.0, 95.0, cam_dist);
 		float b_str = 0.22 * bump_fade * (1.0 - puddle * 0.88);
-		vec3 bn = normalize(vec3((fine - 0.5) * b_str, 1.0, (gf.a - 0.5) * b_str));
+		vec3 bn = fast_mode > 0.5 ? vec3(0.0, 1.0, 0.0) : normalize(vec3((fine - 0.5) * b_str, 1.0, (gf.a - 0.5) * b_str));
 		vec3 refl = reflect(vdir, bn);
 		float om = clamp(1.0 + vdir.y, 0.0, 1.0);
 		float fres = om * om * om;
@@ -88,21 +89,26 @@ void fragment() {
 		col = base_a + vec3(tex_mod);
 
 		// Soft asphalt gutter AO hugging every ±10m curb + ±0.22m median edge (zero cross-lane step seams!)
-		float ns_arm = smoothstep(road_half - 0.3, road_half + 0.6, agz) * smoothstep(road_half + 0.8, road_half - 0.4, agx);
-		float ew_arm = smoothstep(road_half - 0.3, road_half + 0.6, agx) * smoothstep(road_half + 0.8, road_half - 0.4, agz);
-		float curb_ao = max(
-			ns_arm * smoothstep(road_half - 1.55, road_half - 0.05, agx),
-			ew_arm * smoothstep(road_half - 1.55, road_half - 0.05, agz)
-		);
-		float med_ao = max(
-			ns_arm * smoothstep(1.05, 0.22, agx),
-			ew_arm * smoothstep(1.05, 0.22, agz)
-		);
-		// Subtle wheel-track wear polish in the 3 lanes per side (centers at ±1.6, ±4.8, ±8.0)
-		float lane_u = mix(agz, agx, step(road_half, agz));
-		float track_d = min(abs(lane_u - 1.6), min(abs(lane_u - 4.8), abs(lane_u - 8.0)));
-		float wear = (1.0 - smoothstep(0.15, 0.95, abs(track_d - 0.68))) * max(ns_arm, ew_arm);
-		col *= (1.0 - curb_ao * 0.36 - med_ao * 0.24) * (1.0 + wear * 0.035 * (1.0 - wet * 0.5));
+		if (fast_mode < 0.5) {
+			float ns_arm = smoothstep(road_half - 0.3, road_half + 0.6, agz) * smoothstep(road_half + 0.8, road_half - 0.4, agx);
+			float ew_arm = smoothstep(road_half - 0.3, road_half + 0.6, agx) * smoothstep(road_half + 0.8, road_half - 0.4, agz);
+			float curb_ao = max(
+				ns_arm * smoothstep(road_half - 1.55, road_half - 0.05, agx),
+				ew_arm * smoothstep(road_half - 1.55, road_half - 0.05, agz)
+			);
+			float med_ao = max(
+				ns_arm * smoothstep(1.05, 0.22, agx),
+				ew_arm * smoothstep(1.05, 0.22, agz)
+			);
+			// Subtle wheel-track wear polish in the 3 lanes per side (centers at ±1.6, ±4.8, ±8.0)
+			float lane_u = mix(agz, agx, step(road_half, agz));
+			float track_d = min(abs(lane_u - 1.6), min(abs(lane_u - 4.8), abs(lane_u - 8.0)));
+			float wear = (1.0 - smoothstep(0.15, 0.95, abs(track_d - 0.68))) * max(ns_arm, ew_arm);
+			col *= (1.0 - curb_ao * 0.36 - med_ao * 0.24) * (1.0 + wear * 0.035 * (1.0 - wet * 0.5));
+		} else {
+			float edge_ao = smoothstep(road_half - 1.35, road_half - 0.05, min(agx, agz));
+			col *= 1.0 - edge_ao * 0.22;
+		}
 
 		float rs = max(0.0, dot(refl, sdir));
 		float rs2 = rs * rs;
@@ -113,16 +119,17 @@ void fragment() {
 
 		// World-aligned streetlamp pools matching physical luminaires at (±9.0, ±26/±52) & (±26/±52, ±9.0)
 		float lamp_vis = 0.02 + 0.30 * max(night_amt, rain_amt * 0.40);
-		float l_pool = 0.0;
 		float dx_l = agx - (road_half - 1.0);
 		float dz_l = agz - (road_half - 1.0);
-		float d_ns1 = length(vec2(dx_l, agz - 26.0));
-		float d_ns2 = length(vec2(dx_l, agz - 52.0));
-		float d_ew1 = length(vec2(agx - 26.0, dz_l));
-		float d_ew2 = length(vec2(agx - 52.0, dz_l));
-		float d_lamp = min(min(d_ns1, d_ns2), min(d_ew1, d_ew2));
-		l_pool = pow(max(0.0, 1.0 - d_lamp / 13.5), 2.0);
-		float j_pool = pow(max(0.0, 1.0 - length(vec2(gx, gz)) / 18.0), 2.0) * 0.55;
+		float d_ns1 = dx_l * dx_l + (agz - 26.0) * (agz - 26.0);
+		float d_ns2 = dx_l * dx_l + (agz - 52.0) * (agz - 52.0);
+		float d_ew1 = (agx - 26.0) * (agx - 26.0) + dz_l * dz_l;
+		float d_ew2 = (agx - 52.0) * (agx - 52.0) + dz_l * dz_l;
+		float d_lamp_sq = min(min(d_ns1, d_ns2), min(d_ew1, d_ew2));
+		float lt = max(0.0, 1.0 - d_lamp_sq / 182.25);
+		float l_pool = lt * lt;
+		float jt = max(0.0, 1.0 - (gx * gx + gz * gz) / 324.0);
+		float j_pool = jt * jt * 0.55;
 		vec3 lamp_c = mix(vec3(1.0, 0.78, 0.46), vec3(1.0, 0.74, 0.42), night_amt * 0.5);
 		col += lamp_c * (l_pool + j_pool) * lamp_vis * (0.68 + 0.62 * puddle) * (0.80 + 0.20 * fine);
 
@@ -134,23 +141,25 @@ void fragment() {
 		col = mix(col, ref_sky, clamp(puddle * 0.26 * fres, 0.0, 0.26));
 		col += ref_sky * (wet * 0.04 + puddle * 0.18) * fres * 0.22;
 
-		// Dual staggered jittered raindrop ripples (soft & organic, zero polka-dot grid!)
-		float rip_fade = 1.0 - smoothstep(14.0, 42.0, cam_dist);
+		// Dual staggered jittered raindrop ripples (single octave in mobile fast_mode!)
+		float rip_fade = 1.0 - smoothstep(14.0, fast_mode > 0.5 ? 26.0 : 42.0, cam_dist);
 		if (rain_amt > 0.12 && puddle > 0.14 && rip_fade > 0.02) {
 			vec2 c1 = floor(p * 1.15);
 			vec2 f1 = fract(p * 1.15) - 0.5;
 			float r1 = hash21(c1);
 			float a1 = fract(time_sec * 1.35 + r1 * 6.7);
 			float d1 = length(f1 - (vec2(fract(r1 * 13.7), fract(r1 * 29.1)) - 0.5) * 0.52);
-			float ring1 = smoothstep(0.028, 0.004, abs(d1 - a1 * 0.30)) * (1.0 - a1) * (1.0 - a1) * step(0.42, r1);
-			vec2 p2 = p * 1.73 + vec2(3.17, 7.41);
-			vec2 c2 = floor(p2);
-			vec2 f2 = fract(p2) - 0.5;
-			float r2 = hash21(c2 + 17.3);
-			float a2 = fract(time_sec * 1.65 + r2 * 8.3);
-			float d2 = length(f2 - (vec2(fract(r2 * 19.3), fract(r2 * 7.7)) - 0.5) * 0.52);
-			float ring2 = smoothstep(0.024, 0.004, abs(d2 - a2 * 0.26)) * (1.0 - a2) * (1.0 - a2) * step(0.48, r2);
-			col += vec3(0.72, 0.84, 0.96) * (ring1 + ring2) * puddle * rain_amt * rip_fade * 0.085;
+			float ring_sum = smoothstep(0.028, 0.004, abs(d1 - a1 * 0.30)) * (1.0 - a1) * (1.0 - a1) * step(0.42, r1);
+			if (fast_mode < 0.5) {
+				vec2 p2 = p * 1.73 + vec2(3.17, 7.41);
+				vec2 c2 = floor(p2);
+				vec2 f2 = fract(p2) - 0.5;
+				float r2 = hash21(c2 + 17.3);
+				float a2 = fract(time_sec * 1.65 + r2 * 8.3);
+				float d2 = length(f2 - (vec2(fract(r2 * 19.3), fract(r2 * 7.7)) - 0.5) * 0.52);
+				ring_sum += smoothstep(0.024, 0.004, abs(d2 - a2 * 0.26)) * (1.0 - a2) * (1.0 - a2) * step(0.48, r2);
+			}
+			col += vec3(0.72, 0.84, 0.96) * ring_sum * puddle * rain_amt * rip_fade * 0.085;
 		}
 
 		// Heading-aware dynamic twin headlight cones (textured, crisp, non-bleaching!)
@@ -186,34 +195,37 @@ void fragment() {
 		}
 	} else if (code < 0.45) {
 		// === SIDEWALKS, CURBS, CROSSWALKS, LANE ARROWS ===
-		float tex = (texture(grain_tex, wp.xz * 0.30).r - 0.5) * 0.065;
+		float tex = (fast_mode > 0.5 && cam_dist > 85.0) ? 0.0 : (texture(grain_tex, wp.xz * 0.30).r - 0.5) * 0.065;
 		float ndl = max(0.0, dot(n, sdir));
 		vec3 base = col + vec3(tex);
 		// Strict threshold < 0.19 separates sidewalk top (0.18) from red/white kerb top (0.20), fixing zebra flicker!
 		bool is_walk = abs(n.y) > 0.7 && wp.y > 0.08 && wp.y < 0.19;
 		if (is_walk) {
-			float half_g = grid_pitch * 0.5;
-			float gx = abs(mod(wp.x + half_g, grid_pitch) - half_g);
-			float gz = abs(mod(wp.z + half_g, grid_pitch) - half_g);
 			float tile = step(0.96, fract(wp.x * 0.32)) + step(0.96, fract(wp.z * 0.32));
 			vec3 walk_tint = mix(vec3(1.0), vec3(1.02, 0.86, 0.70), canyon_amt * 0.65);
 			base = base * walk_tint * 0.84 * (1.0 - min(1.0, tile) * 0.12);
-			// Soft AO beneath corner + mid-block street trees aligned to city_world.gd
-			float d_tree = length(vec2(gx - (road_half + 3.6), gz - (road_half + 3.6)));
-			float d_t_ns = length(vec2(gx - (road_half + 3.6), gz - 39.0));
-			float d_t_ew = length(vec2(gx - 39.0, gz - (road_half + 3.6)));
-			float t_min = min(d_tree, min(d_t_ns, d_t_ew));
-			base *= 1.0 - smoothstep(3.4, 0.9, t_min) * 0.34;
-			// Soft AO beneath building podium edges starting at ±18m along the 60m corner block
-			float d_wall = max(smoothstep(15.2, 18.2, gx), smoothstep(15.2, 18.2, gz));
-			base *= 1.0 - d_wall * 0.14;
-			// Matching sidewalk streetlamp pool spill at (±9.0..±11.4, ±26/±52)
-			float l_dx = gx - (road_half + 0.4);
-			float l_dz = gz - (road_half + 0.4);
-			float ld = min(min(length(vec2(l_dx, gz - 26.0)), length(vec2(l_dx, gz - 52.0))),
-				min(length(vec2(gx - 26.0, l_dz)), length(vec2(gx - 52.0, l_dz))));
-			float lp_walk = pow(max(0.0, 1.0 - ld / 11.0), 2.0);
-			base += vec3(0.95, 0.72, 0.42) * lp_walk * max(night_amt, rain_amt * 0.35) * 0.32;
+			if (fast_mode < 0.5) {
+				float half_g = grid_pitch * 0.5;
+				float gx = abs(mod(wp.x + half_g, grid_pitch) - half_g);
+				float gz = abs(mod(wp.z + half_g, grid_pitch) - half_g);
+				// Soft AO beneath corner + mid-block street trees aligned to city_world.gd
+				float d_tree = length(vec2(gx - (road_half + 3.6), gz - (road_half + 3.6)));
+				float d_t_ns = length(vec2(gx - (road_half + 3.6), gz - 39.0));
+				float d_t_ew = length(vec2(gx - 39.0, gz - (road_half + 3.6)));
+				float t_min = min(d_tree, min(d_t_ns, d_t_ew));
+				base *= 1.0 - smoothstep(3.4, 0.9, t_min) * 0.34;
+				// Soft AO beneath building podium edges starting at ±18m along the 60m corner block
+				float d_wall = max(smoothstep(15.2, 18.2, gx), smoothstep(15.2, 18.2, gz));
+				base *= 1.0 - d_wall * 0.14;
+				// Matching sidewalk streetlamp pool spill at (±9.0..±11.4, ±26/±52)
+				float l_dx = gx - (road_half + 0.4);
+				float l_dz = gz - (road_half + 0.4);
+				float ld = min(min(length(vec2(l_dx, gz - 26.0)), length(vec2(l_dx, gz - 52.0))),
+					min(length(vec2(gx - 26.0, l_dz)), length(vec2(gx - 52.0, l_dz))));
+				float wt = max(0.0, 1.0 - ld / 11.0);
+				float lp_walk = wt * wt;
+				base += vec3(0.95, 0.72, 0.42) * lp_walk * max(night_amt, rain_amt * 0.35) * 0.32;
+			}
 		}
 		bool is_mark = col.r > 0.85 && col.g > 0.65 && wp.y < 0.08;
 		vec3 lit = mix(ambient_tint * 1.02, sun_tint * 1.06, ndl * 0.72 + 0.28);
@@ -237,23 +249,27 @@ void fragment() {
 		vec3 wall_lit = concrete_tone * mix(ambient_tint * 0.90, sun_tint * 1.14, ndl * 0.80 + 0.20) * ao;
 		vec3 wall_col = wall_lit * mix(1.0, 0.24, night_amt * 0.82);
 
-		// Ground-floor podium retail storefront glazing with crisp mullions & natural warm depth!
+		// Ground-floor podium retail storefront glazing (simplified in mobile fast_mode!)
 		float is_podium = 1.0 - smoothstep(3.8, 4.3, wp.y);
-		float s_coord = abs(n.x) > 0.5 ? wp.z : wp.x;
-		float shop_bay = fract(s_coord / 4.2);
-		float bay_id = floor(s_coord / 4.2);
-		float sub_pane = fract(s_coord / 1.4);
-		float sub_mull = smoothstep(0.05, 0.11, sub_pane) * smoothstep(0.95, 0.89, sub_pane);
-		float shop_glass = smoothstep(0.08, 0.14, shop_bay) * smoothstep(0.92, 0.86, shop_bay) * smoothstep(0.55, 0.72, wp.y) * smoothstep(3.48, 3.22, wp.y) * sub_mull;
-		float shop_rnd = hash21(vec2(bay_id + b_rnd * 17.0, bid.x * 3.1 + bid.y * 5.7));
-		float shop_open = step(0.45, shop_rnd);
-		float shop_grad = 0.36 + 0.64 * smoothstep(0.6, 3.2, wp.y);
-		// Subtle interior shelf/display horizon shadow inside shopfront
-		float shelf_ao = 0.62 + 0.38 * smoothstep(0.8, 2.0, wp.y);
-		vec3 shop_tint = mix(vec3(0.88, 0.64, 0.34), vec3(0.42, 0.68, 0.90), step(0.76, shop_rnd));
-		vec3 shop_dark = mix(vec3(0.06, 0.09, 0.14), fog_color * 0.38, 0.28 * (1.0 - night_amt));
-		vec3 shop_col = mix(shop_dark, shop_tint * shop_grad * shelf_ao * 0.74, shop_open * (0.16 + 0.76 * night_amt));
-		wall_col = mix(wall_col, mix(col * 0.22 * mix(1.0, 0.32, night_amt), shop_col, shop_glass), is_podium * 0.92);
+		if (fast_mode < 0.5 && is_podium > 0.01) {
+			float s_coord = abs(n.x) > 0.5 ? wp.z : wp.x;
+			float shop_bay = fract(s_coord / 4.2);
+			float bay_id = floor(s_coord / 4.2);
+			float sub_pane = fract(s_coord / 1.4);
+			float sub_mull = smoothstep(0.05, 0.11, sub_pane) * smoothstep(0.95, 0.89, sub_pane);
+			float shop_glass = smoothstep(0.08, 0.14, shop_bay) * smoothstep(0.92, 0.86, shop_bay) * smoothstep(0.55, 0.72, wp.y) * smoothstep(3.48, 3.22, wp.y) * sub_mull;
+			float shop_rnd = hash21(vec2(bay_id + b_rnd * 17.0, bid.x * 3.1 + bid.y * 5.7));
+			float shop_open = step(0.45, shop_rnd);
+			float shop_grad = 0.36 + 0.64 * smoothstep(0.6, 3.2, wp.y);
+			float shelf_ao = 0.62 + 0.38 * smoothstep(0.8, 2.0, wp.y);
+			vec3 shop_tint = mix(vec3(0.88, 0.64, 0.34), vec3(0.42, 0.68, 0.90), step(0.76, shop_rnd));
+			vec3 shop_dark = mix(vec3(0.06, 0.09, 0.14), fog_color * 0.38, 0.28 * (1.0 - night_amt));
+			vec3 shop_col = mix(shop_dark, shop_tint * shop_grad * shelf_ao * 0.74, shop_open * (0.16 + 0.76 * night_amt));
+			wall_col = mix(wall_col, mix(col * 0.22 * mix(1.0, 0.32, night_amt), shop_col, shop_glass), is_podium * 0.92);
+		} else if (is_podium > 0.01) {
+			vec3 shop_fast = mix(vec3(0.09, 0.12, 0.18), vec3(0.68, 0.50, 0.28), night_amt * 0.65 * b_rnd);
+			wall_col = mix(wall_col, shop_fast, is_podium * 0.72);
+		}
 
 		// Upper-floor reflective curtain-wall glass (cell-hashed lighting = ZERO glowing hollow outlines!)
 		float sky_r = smoothstep(-0.14, 0.48, vdir.y);
@@ -261,18 +277,22 @@ void fragment() {
 		float om = clamp(1.0 - max(0.0, dot(n, -vdir)), 0.0, 1.0);
 		float g_fres = 0.28 + 0.50 * om * om;
 		vec3 dark_glass = mix(vec3(0.09, 0.13, 0.20) + col * 0.08, ref_c, g_fres);
-		vec2 cell_id = floor(f_uv * 8.0);
-		float floor_v = fract(-f_uv.y * 8.0);
-		float cell_rnd = hash21(cell_id + bid * 7.31);
-		float floor_rnd = hash21(vec2(cell_id.y, b_rnd * 19.3));
-		float occ_score = cell_rnd * 0.72 + floor_rnd * 0.28;
-		float is_lit = step(mix(0.90, 0.56, night_amt), occ_score);
-		float warm_flag = step(0.32, hash21(cell_id * 1.7 + bid * 3.1));
-		vec3 int_tint = mix(vec3(0.40, 0.74, 1.02), vec3(1.08, 0.76, 0.40), warm_flag);
-		float ceiling_glow = 0.36 + 0.64 * smoothstep(0.0, 0.85, 1.0 - floor_v);
-		float blind_shade = 1.0 - step(0.62 + cell_rnd * 0.30, 1.0 - floor_v) * 0.38;
-		vec3 interior = int_tint * ceiling_glow * blind_shade * (0.46 + 0.48 * cell_rnd);
-		vec3 upper_glass = mix(dark_glass * mix(1.0, 0.24, night_amt), interior, is_lit * mix(0.12, 0.86, night_amt));
+		vec3 upper_glass = dark_glass * mix(1.0, 0.28, night_amt);
+		if (fast_mode < 0.5 || cam_dist < 118.0) {
+			float win_fade = fast_mode > 0.5 ? (1.0 - smoothstep(82.0, 118.0, cam_dist)) : 1.0;
+			vec2 cell_id = floor(f_uv * 8.0);
+			float floor_v = fract(-f_uv.y * 8.0);
+			float cell_rnd = hash21(cell_id + bid * 7.31);
+			float floor_rnd = hash21(vec2(cell_id.y, b_rnd * 19.3));
+			float occ_score = cell_rnd * 0.72 + floor_rnd * 0.28;
+			float is_lit = step(mix(0.90, 0.56, night_amt), occ_score);
+			float warm_flag = step(0.32, hash21(cell_id * 1.7 + bid * 3.1));
+			vec3 int_tint = mix(vec3(0.40, 0.74, 1.02), vec3(1.08, 0.76, 0.40), warm_flag);
+			float ceiling_glow = 0.36 + 0.64 * smoothstep(0.0, 0.85, 1.0 - floor_v);
+			float blind_shade = 1.0 - step(0.62 + cell_rnd * 0.30, 1.0 - floor_v) * 0.38;
+			vec3 interior = int_tint * ceiling_glow * blind_shade * (0.46 + 0.48 * cell_rnd);
+			upper_glass = mix(dark_glass * mix(1.0, 0.24, night_amt), interior, is_lit * mix(0.12, 0.86, night_amt) * win_fade);
+		}
 		upper_glass *= (0.78 + 0.22 * ao);
 
 		col = mix(wall_col, upper_glass, smoothstep(0.22, 0.56, ft.a) * (1.0 - is_podium) * (1.0 - canyon_amt * 0.72));

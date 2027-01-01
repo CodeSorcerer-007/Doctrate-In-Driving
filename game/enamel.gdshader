@@ -13,6 +13,7 @@ uniform float fog_density = 0.0040;
 uniform float night_amt = 0.0;
 uniform float wetness = 0.0;
 uniform float rain_amt = 0.0;
+uniform float fast_mode = 0.0;
 uniform float metallic = 0.86;
 uniform float damage = 0.0;
 uniform float stripe = 0.0;
@@ -90,15 +91,15 @@ void fragment() {
 		col = col * (amb + sun_tint * sun_dot * 0.65 + hemi * 0.22) * (0.68 + 0.32 * tyre_ao);
 		col += refl_t * (0.04 + 0.07 * rain_sheen) * fresnel;
 	} else if (code < 0.58) {
-		// Showroom dual-lobe metallic clearcoat automotive enamel
-		vec3 refl_base = sample_env(r, mix(1.45, 0.95, rain_sheen));
-		vec3 refl_coat = sample_env(r, mix(0.42, 0.18, rain_sheen));
+		// Showroom dual-lobe metallic clearcoat automotive enamel (single env tap in fast_mode)
+		vec3 refl_base = sample_env(r, mix(1.35, 0.85, rain_sheen));
+		vec3 refl_coat = fast_mode > 0.5 ? refl_base : sample_env(r, mix(0.42, 0.18, rain_sheen));
 		vec3 base = paint;
 		if (stripe > 0.5 && obj_pos.y > 0.50 && abs(abs(obj_pos.x) - 0.16) < 0.085) {
 			base = accent;
 		}
-		float flake_mask = 1.0 - smoothstep(10.0, 26.0, view_dist);
-		float flake = fract(sin(dot(floor(obj_pos * 180.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+		float flake_mask = fast_mode > 0.5 ? 0.0 : (1.0 - smoothstep(10.0, 26.0, view_dist));
+		float flake = flake_mask > 0.01 ? fract(sin(dot(floor(obj_pos * 180.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453) : 0.5;
 		float end_mask = smoothstep(1.45, 2.24, abs(obj_pos.z));
 		float sc1 = fract(sin(dot(floor(vec2(obj_pos.z * 7.0, obj_pos.y * 20.0)), vec2(12.9898, 78.233))) * 43758.5453);
 		float sc2 = fract(sin(dot(floor(vec2(obj_pos.x * 11.0, obj_pos.y * 18.0)), vec2(41.13, 19.77))) * 43758.5453);

@@ -329,4 +329,6 @@ func _load_into(s: String) -> String:
 		ival = _get_i(o, "iMissionClear%d" % i)
 		if ival == null: return "missing iMissionClear%d" % i
 		mission_clear[i] = ival
+	record[7] = mini(record[7], 12000)
+	record[8] = mini(record[8], 10000)
 	return ""
